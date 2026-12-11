@@ -5,6 +5,8 @@ import { deviceRoutes } from './devices.js';
 import { listRoutes } from './lists.js';
 import { taskRoutes } from './tasks.js';
 import { pushRoutes } from './push.js';
+import { parkRoutes } from './park.js';
+import { guardPaused, retryAfter } from './lib/guard.js';
 
 export const LIMITS = {
   pages: 20000,                    // pages and database rows together
@@ -180,6 +182,7 @@ export async function housekeeping(env, t = now()) {
 
 export function makeApi() {
   return router({
+    ...parkRoutes({ createPages, randomKey, limits: LIMITS }),
     ...deviceRoutes,
     ...taskRoutes,
     ...pushRoutes,
@@ -352,6 +355,13 @@ export function makeApi() {
     // Pictures and files: the raw bytes in the body, name and page in the query string.
     'POST /api/v1/files': async (req, env, ctx, p, url) => {
       if (!env.FILES) return error(503, 'not_set_up', 'Pictures and files need the FILES R2 bucket (see the README)');
+      // Kennel's cost guard: new uploads wait while a free allowance is nearly used up.
+      const paused = await guardPaused(env, 'dogear:uploads');
+      if (paused) {
+        const when = paused.until ? ` until ${new Date(paused.until).toISOString().slice(11, 16)} UTC` : '';
+        return error(503, 'paused', `New pictures and files are paused${when} to keep within the free plan. Writing and syncing still work.`,
+          { headers: { 'Retry-After': String(retryAfter(paused)) } });
+      }
       const page = url.searchParams.get('page') || '';
       if (!ID_RE.test(page)) return bad('page is not a page id');
       const name = (url.searchParams.get('name') || 'file').replace(/[\u0000-\u001f\\/]/g, '_').slice(0, 200) || 'file';

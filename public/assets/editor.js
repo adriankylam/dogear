@@ -3,7 +3,7 @@
 // that move blocks around re-render. Undo/redo work on whole-page snapshots.
 import { TYPES, COLORS, blockColor, esc, cleanInline, plain, linkPages, listNumbers, hiddenByToggle, formatSize, safeUrl } from '/share/render.js';
 import { h, menu, popover, closeMenus, place, ICONS, emojiPicker, toast, debounce } from './ui.js';
-import { newId } from './store.js';
+import { newId, api } from './store.js';
 import { textToBlocks, blocksToMd, looksLikeMarkdown, mdInline } from './md.js';
 
 const TEXT_TYPES = Object.keys(TYPES).filter((k) => TYPES[k].text);
@@ -1362,6 +1362,7 @@ export function createEditor(root, opts) {
         { label: 'Open full size', icon: ICONS.open, onClick: () => window.open(fileUrl(b.file), '_blank', 'noopener') });
     }
     if (b.type === 'file' && b.file && one) items.push('-', { label: 'Replace', icon: ICONS.upload, onClick: () => pickFiles(b, '') });
+    if ((b.type === 'file' || b.type === 'image') && b.file && one) items.push({ label: 'Send as a Bone link', icon: ICONS.link || '🔗', onClick: () => sendWithBone(b) });
     if ((b.type === 'page' || b.type === 'link' || b.type === 'db') && one && b.page) items.push('-', { label: 'Open', icon: ICONS.open, onClick: () => openPage(b.page) });
     items.push('-',
       { label: 'Duplicate', icon: ICONS.copy, kbd: 'Ctrl+D', onClick: () => duplicate(ids) },
@@ -1370,6 +1371,18 @@ export function createEditor(root, opts) {
       { label: 'Move down', icon: '↓', kbd: 'Ctrl+Shift+↓', onClick: () => { const last = index([...ids].pop()) + 1; if (last < blocks.length) moveBlocks(ids, last + 1); selectBlocks([...ids]); } },
       { label: 'Delete', icon: ICONS.trash, danger: true, kbd: 'Del', onClick: () => removeBlocks(ids) });
     menu(anchor, items);
+  }
+  // A Bone share link (Park) for this file: anyone with it can download it for 30 days.
+  async function sendWithBone(b) {
+    toast('Making a Bone link…', { ms: 30000 });
+    try {
+      const out = await api('POST', `/api/v1/files/${encodeURIComponent(b.file)}/bone`, { title: b.name || 'File' });
+      let copied = false;
+      try { await navigator.clipboard.writeText(out.url); copied = true; } catch { /* no clipboard access */ }
+      toast(copied ? 'Bone link copied (works for 30 days)' : 'Bone link made', { action: 'Open', onAction: () => window.open(out.url, '_blank', 'noopener'), ms: 10000 });
+    } catch (err) {
+      toast(err.code === 'not_set_up' ? 'Park is not connected yet (see the README)' : err.message || 'Park could not be reached');
+    }
   }
   function colorBlocks(ids, c) {
     pushUndo();

@@ -673,6 +673,25 @@ async function copyToYap(p) {
   }
 }
 
+// A Leash board from Park becomes a database: one row per card, its list as Status.
+async function importLeash(anchor) {
+  let boards;
+  try { boards = (await api('GET', '/api/v1/park/leash')).boards; } catch (err) {
+    toast(err.code === 'not_set_up' ? 'Park is not connected yet (see the README)' : err.message || 'Park could not be reached');
+    return;
+  }
+  if (!boards.length) { toast('There are no Leash boards in Park yet'); return; }
+  menu(anchor, boards.map((b) => ({ label: b.title || 'Untitled board', icon: ICONS.board, onClick: async () => {
+    toast('Importing…', { ms: 60000 });
+    try {
+      const out = await api('POST', `/api/v1/park/leash/${encodeURIComponent(b.id)}/import`, {});
+      await store.sync();
+      toast(`Imported ${out.rows} card(s)`);
+      openPage(out.page.id);
+    } catch (err) { toast(`Import failed: ${err.message}`); }
+  } })));
+}
+
 async function historyDialog(p) {
   const d = h(`<dialog class="de-dialog de-history"><div class="de-history-wrap"><aside><h2>Page history</h2><ul class="de-hlist"><li class="muted">Loading…</li></ul></aside>
     <section class="de-hpreview"><p class="muted">Pick a version to see it.</p></section></div>
@@ -800,7 +819,8 @@ function showSettings() {
         <p class="muted small" data-offline-status></p>
         <p class="muted small">Light or dark: use the theme button in the apps menu (top right).</p></section>
       <section><h2>Import</h2><p class="muted small">Markdown (.md, .txt), CSV (.csv becomes a database), a .zip of those (folders become nested pages), or a Dogear backup (.json). Imported pages go under a new "Imported" page.</p>
-        <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button></section>
+        <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button>
+        <button type="button" class="btn" data-act="import-leash">${ICONS.board} Import a Leash board…</button></section>
       <section><h2>Export</h2><p class="muted small">Everything as a .zip: one Markdown file per page in folders, a CSV per database, your pictures and files, and a full backup (dogear-backup.json) that Import can read back.</p>
         <button type="button" class="btn" data-act="export">${ICONS.export} Export everything</button> <label class="de-switch inline"><input type="checkbox" checked data-files><span>Include pictures and files</span></label></section>
       <section><h2>Storage</h2>${t && lim ? `
@@ -845,6 +865,7 @@ function showSettings() {
     });
     input.click();
   });
+  $('[data-act="import-leash"]', main).addEventListener('click', (e) => importLeash(e.target.closest('button')));
   $('[data-act="export"]', main).addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     b.disabled = true;
