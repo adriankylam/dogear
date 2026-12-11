@@ -1,0 +1,21 @@
+{
+  "name": "Dogear",
+  "short_name": "Dogear",
+  "description": "Adrian's notes, pages and databases",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#3b6fd8",
+  "share_target": { "action": "/", "method": "GET", "params": { "url": "share_url", "text": "share_text", "title": "share_title" } },
+  "shortcuts": [
+    { "name": "New page", "url": "/#/new" },
+    { "name": "Find", "url": "/#/find" }
+  ],
+  "icons": [
+    { "src": "/icons/icon.v1.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/icons/icon-192.v1.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.v1.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.v1.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

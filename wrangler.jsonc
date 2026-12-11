@@ -1,0 +1,43 @@
+// Dogear: Adrian's private notes (pages, a block editor and databases). A Worker with static
+// assets, behind Cloudflare Access. public/ is an empty shell with nothing private in it; all
+// data goes through /api/v1, which the Worker refuses without a valid Access token, so the
+// data stays closed even if the Access policy is missing or wrong. Shared pages are read
+// through /api/public/<key> (one row per request), which Access lets through.
+{
+  "name": "dogear",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-09",
+  // Serve only on the custom domain (added in the dashboard, not here; see the routes
+  // gotcha in the app kit README): no *.workers.dev or preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  // Secrets (ACCESS_TEAM, ACCESS_AUD, ALLOWED_EMAIL, optional SERVICE_TOKEN_ID) are set in
+  // the Cloudflare dashboard, never in this repo. Keep them on deploy.
+  "keep_vars": true,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "dogear", "database_id": "2acd0dd7-4de4-4294-81c4-ccdde2b89388" }
+  ],
+  // Pictures and files in pages. Without the bucket the app works, minus uploads.
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "dogear-files" }
+  ],
+  // Per-person API limit (autosave sends a save every couple of seconds while typing) and a
+  // per-visitor limit for shared pages. Namespace ids are unique across Adrian's apps
+  // (46xx = Dogear; Paws is 44xx).
+  "ratelimits": [
+    { "name": "API_LIMIT", "namespace_id": "4601", "simple": { "limit": 600, "period": 60 } },
+    { "name": "PUBLIC_LIMIT", "namespace_id": "4602", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // Task reminders: one Durable Object holds an alarm for the next reminder (no cron needed).
+  // SQLite-backed, so it runs on Workers Free.
+  "durable_objects": {
+    "bindings": [{ "name": "REMINDERS", "class_name": "Reminders" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Reminders"] }],
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,1010 @@
+// Dogear: the app shell. Sidebar (page tree), page view (title, properties, editor or
+// database), quick find, trash, settings, sharing, history, import and export.
+import { esc, renderReadOnly, plain } from '/share/render.js';
+import { store, api, newId, posBetween, byPos, ApiError } from './store.js';
+import { $, $$, h, menu, popover, closeMenus, ICONS, toast, confirmDialog, promptDialog, emojiPicker, relTime, dateTime, debounce } from './ui.js';
+import { createEditor } from './editor.js';
+import { mountDatabase, renderRowProps, defaultSchema, configure as configureDb, schemaOf, downloadCsv } from './dbview.js';
+import { blocksToMd } from './md.js';
+import { STARTERS, starterBlocks } from './templates.js';
+import { importFiles, exportAll, exportPageMd } from './transfer.js';
+import { tasks, taskNav, mountTasks, newProject, quickAddDialog } from './tasks.js';
+
+// Inside the iPhone or iPad app (it sets data-shell before the page loads).
+const IN_APP = document.documentElement.dataset.shell === 'ios';
+
+const app = $('#app');
+const side = $('#side');
+const main = $('#main');
+const status = $('#status');
+let current = null; // { id, editor, db, unsub }
+const COVERS = ['sky', 'dusk', 'meadow', 'sand', 'rose', 'slate', 'ocean', 'paper'];
+
+// ---------- Settings (this device) ----------
+const settings = Object.assign({ wide: false, font: 'sans', small: false, offline: IN_APP }, JSON.parse(localStorage.getItem('dogear:settings') || '{}'));
+function applySettings() {
+  document.documentElement.dataset.font = settings.font;
+  document.documentElement.classList.toggle('de-wide', !!settings.wide);
+  document.documentElement.classList.toggle('de-small', !!settings.small);
+}
+function saveSettings() { localStorage.setItem('dogear:settings', JSON.stringify(settings)); applySettings(); store.keepAll = !!settings.offline; if (store.keepAll) store.keepOffline(); }
+store.keepAll = !!settings.offline;
+applySettings();
+
+const openSet = new Set(JSON.parse(localStorage.getItem('dogear:open') || '[]'));
+const saveOpen = () => localStorage.setItem('dogear:open', JSON.stringify([...openSet].slice(-500)));
+const recent = JSON.parse(localStorage.getItem('dogear:recent') || '[]');
+function addRecent(id) {
+  const i = recent.indexOf(id);
+  if (i >= 0) recent.splice(i, 1);
+  recent.unshift(id);
+  recent.length = Math.min(recent.length, 20);
+  localStorage.setItem('dogear:recent', JSON.stringify(recent));
+}
+
+// ---------- Helpers ----------
+const lookup = (id) => store.get(id) || null;
+const titleOf = (p) => (p && p.title) || (p && p.kind === 'db' ? 'Untitled database' : 'Untitled');
+const iconOf = (p) => (p && p.icon) || (p && p.kind === 'db' ? '▤' : '📄');
+const isRow = (p) => store.isRow(p);
+function pathOf(p) { return store.ancestors(p.id).map(titleOf).join(' / '); }
+
+// Title search over the page list on this device (no server reads).
+function findPages(q, limit = 10, { rows = true } = {}) {
+  q = (q || '').trim().toLowerCase();
+  const out = [];
+  for (const p of store.pages.values()) {
+    if (p.trashed_at || (p.template && !q)) continue;
+    if (!rows && isRow(p)) continue;
+    const t = titleOf(p).toLowerCase();
+    let score = -1;
+    if (!q) score = 1;
+    else if (t === q) score = 100;
+    else if (t.startsWith(q)) score = 50;
+    else if (t.includes(q)) score = 20;
+    else if (q.split(/\s+/).every((w) => t.includes(w))) score = 10;
+    if (score < 0) continue;
+    const r = recent.indexOf(p.id);
+    if (r >= 0) score += 5 - r / 4;
+    out.push({ p, score });
+  }
+  return out.sort((a, b) => b.score - a.score || b.p.updated_at - a.p.updated_at).slice(0, limit).map((x) => ({ ...x.p, path: pathOf(x.p) }));
+}
+
+export function go(path) { if (location.hash !== `#${path}`) location.hash = path; else route(); }
+function openPage(id, o = {}) { pendingFocusTitle = !!o.focusTitle; go(`/p/${id}`); }
+let pendingFocusTitle = false;
+
+function newPage({ parent = null, kind = 'page', title = '', content, schema, icon, open = true, template = false } = {}) {
+  const fields = { parent_id: parent, kind, title, icon: icon || null, template };
+  if (content) fields.content = content;
+  if (kind === 'db') fields.schema = schema || defaultSchema();
+  const p = store.create(fields);
+  if (parent) { openSet.add(parent); saveOpen(); }
+  if (open) openPage(p.id, { focusTitle: !title });
+  return p;
+}
+
+async function uploadFile(file, pageId) {
+  if (file.size > 20 * 1024 * 1024) throw new Error('Files can be up to 20 MB');
+  const data = await api('POST', `/api/v1/files?page=${encodeURIComponent(pageId)}&name=${encodeURIComponent(file.name || 'file')}`, file, { raw: true, headers: { 'content-type': file.type || 'application/octet-stream' } });
+  return data.file;
+}
+const fileUrl = (key) => `/api/v1/files/${encodeURIComponent(key)}`;
+
+// ---------- Sidebar ----------
+function renderSide() {
+  const favs = [...store.pages.values()].filter((p) => p.fav && !p.trashed_at).sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
+  const templates = [...store.pages.values()].filter((p) => p.template && !p.trashed_at && !isRow(p));
+  const trashCount = [...store.pages.values()].filter((p) => p.trashed_at && p.trash_root).length;
+  const roots = store.children(null).filter((p) => !p.template);
+  const scroll = $('.de-tree-wrap', side)?.scrollTop || 0;
+  side.querySelector('.de-side-body').innerHTML = `
+    ${taskNav()}
+    ${favs.length ? `<section class="de-sec"><h2 class="de-sec-title">Favourites</h2><ul class="de-tree" role="tree">${favs.map((p) => treeItem(p, 0, true)).join('')}</ul></section>` : ''}
+    <section class="de-sec"><h2 class="de-sec-title">Pages <button type="button" class="icon-btn tiny" data-act="newroot" aria-label="New page" title="New page">${ICONS.plus}</button></h2>
+      <ul class="de-tree" role="tree" data-root="1">${roots.map((p) => treeItem(p, 0)).join('') || '<li class="de-tree-empty muted">No pages yet</li>'}</ul></section>
+    ${templates.length ? `<section class="de-sec"><h2 class="de-sec-title">Templates</h2><ul class="de-tree">${templates.map((p) => treeItem(p, 0, true)).join('')}</ul></section>` : ''}
+    <ul class="de-side-links">
+      <li><a href="#/trash" data-nav="trash">${ICONS.trash}<span>Trash</span>${trashCount ? `<small>${trashCount}</small>` : ''}</a></li>
+      <li><a href="#/settings" data-nav="settings">${ICONS.settings}<span>Settings, import, export</span></a></li>
+    </ul>`;
+  const wrap = $('.de-tree-wrap', side);
+  if (wrap) wrap.scrollTop = scroll;
+  markActive();
+}
+
+function showOfflineStatus() {
+  const el = $('[data-offline-status]', main);
+  if (!el) return;
+  el.textContent = !settings.offline ? 'Off: pages you have opened before still open offline.'
+    : store.offlineLeft ? `Copying pages to this device: ${store.offlineLeft} to go.`
+    : store.offlineAt ? 'Every page is on this device.' : 'Copying pages to this device…';
+}
+store.addEventListener('offline', showOfflineStatus);
+
+// ---------- Reminders (Web Push) ----------
+async function setupReminders() {
+  const sec = $('[data-reminders]', main);
+  if (!sec) return;
+  const status = $('[data-push-status]', sec);
+  const on = $('[data-act="push-on"]', sec);
+  const off = $('[data-act="push-off"]', sec);
+  const test = $('[data-act="push-test"]', sec);
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!supported) {
+    on.hidden = true;
+    status.textContent = /iPhone|iPad/.test(navigator.userAgent) && !standalone
+      ? 'On an iPhone: Share › Add to Home Screen, open Dogear from there, then turn reminders on.'
+      : 'This browser can\'t show reminders.';
+    return;
+  }
+  const reg = await navigator.serviceWorker.ready;
+  const show = async () => {
+    const sub = await reg.pushManager.getSubscription();
+    on.hidden = !!sub; off.hidden = !sub; test.hidden = !sub;
+    status.textContent = Notification.permission === 'denied' ? 'Notifications are blocked for Dogear in this browser\'s settings.'
+      : sub ? 'On for this device.' : 'Off for this device.';
+  };
+  on.onclick = async () => {
+    on.disabled = true;
+    try {
+      if ((await Notification.requestPermission()) !== 'granted') { await show(); return; }
+      const { key } = await api('GET', '/api/v1/push/key');
+      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((key.length + 3) % 4)), (c) => c.charCodeAt(0));
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+      const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Computer';
+      await api('POST', '/api/v1/push/subscribe', { subscription: sub.toJSON(), name });
+      toast('Reminders are on for this device');
+    } catch (err) { toast(`Couldn't turn reminders on: ${err.message}`); }
+    on.disabled = false;
+    show();
+  };
+  off.onclick = async () => {
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) { await api('POST', '/api/v1/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+    show();
+  };
+  test.onclick = async () => {
+    try { const r = await api('POST', '/api/v1/push/test'); toast(r.sent ? 'Sent. It should appear in a few seconds.' : 'No device got it. Turn reminders off and on again.'); }
+    catch (err) { toast(err.message); }
+  };
+  show();
+}
+
+// ---------- Linked phones and tablets ----------
+async function loadDevices() {
+  const list = $('.de-devices', main);
+  if (!list) return;
+  try {
+    const { devices } = await api('GET', '/api/v1/devices');
+    list.innerHTML = devices.length ? devices.map((d) => `<li data-id="${esc(d.id)}"><span class="de-dev-name">${esc(d.name)}</span>
+      <span class="muted small">Linked ${esc(dateTime(d.created_at))} · ${d.last_used_at ? `last used ${esc(relTime(d.last_used_at))}` : 'not used yet'}</span>
+      <button type="button" class="btn small danger" data-act="unlink">Remove</button></li>`).join('') : '<li class="muted small">No devices linked yet.</li>';
+  } catch (err) { list.innerHTML = `<li class="muted small">${esc(err.message)}</li>`; }
+  list.onclick = async (e) => {
+    const b = e.target.closest('[data-act="unlink"]');
+    if (!b) return;
+    const li = b.closest('li');
+    if (!(await confirmDialog('Remove this device?', `${$('.de-dev-name', li).textContent} is signed out at once. Your notes stay in your account.`, { ok: 'Remove', danger: true }))) return;
+    try { await api('DELETE', `/api/v1/devices/${li.dataset.id}`); loadDevices(); } catch (err) { toast(err.message); }
+  };
+  $('[data-act="link-device"]', main).onclick = linkDevice;
+}
+
+async function linkDevice() {
+  const name = await promptDialog('Link a device', { label: 'Device name', value: 'iPhone', ok: 'Make a link code' });
+  if (!name) return;
+  let out;
+  try { out = await api('POST', '/api/v1/devices', { name }); } catch (err) { toast(err.message); return; }
+  const { default: qrcode } = await import('/assets/vendor/qrcode-generator.2.0.4.js');
+  const qr = qrcode(0, 'M');
+  qr.addData(out.pair);
+  qr.make();
+  const dlg = h(`<dialog class="de-dialog de-pair"><h2>Scan with the Dogear app</h2>
+    <p class="muted small">Open Dogear on ${esc(name)} and tap <b>Scan link code</b>. This code works once: it is shown only now.</p>
+    <div class="de-qr">${qr.createSvgTag({ cellSize: 5, margin: 4, scalable: true })}</div>
+    <details><summary class="small">Can't scan? Copy the code instead</summary><div class="de-share-link"><input readonly aria-label="Link code" value="${esc(out.pair)}"><button type="button" class="btn small" data-copy>Copy</button></div></details>
+    <div class="de-dialog-actions"><button type="button" class="btn primary" data-close>Done</button></div></dialog>`);
+  document.body.append(dlg);
+  dlg.querySelector('[data-copy]').onclick = async () => { await navigator.clipboard.writeText(out.pair); toast('Copied'); };
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  dlg.addEventListener('close', () => { dlg.remove(); loadDevices(); });
+  dlg.showModal();
+}
+
+function treeItem(p, depth, flat = false) {
+  const kids = flat || p.kind === 'db' ? [] : store.children(p.id).filter((c) => !c.template);
+  const open = openSet.has(p.id);
+  return `<li role="treeitem" aria-expanded="${kids.length ? open : 'false'}" data-id="${p.id}">
+    <div class="de-ti" style="--depth:${depth}" draggable="false">
+      <button type="button" class="de-ti-arrow${kids.length ? '' : ' none'}${open ? ' open' : ''}" data-act="toggle" aria-label="${open ? 'Close' : 'Open'}" tabindex="-1">${ICONS.chevron}</button>
+      <a href="#/p/${p.id}" class="de-ti-link"><span class="de-ti-icon">${esc(iconOf(p))}</span><span class="de-ti-title">${esc(titleOf(p))}</span></a>
+      <span class="de-ti-tools"><button type="button" class="icon-btn tiny" data-act="more" aria-label="More" tabindex="-1">${ICONS.dots}</button>${p.kind !== 'db' && !flat ? `<button type="button" class="icon-btn tiny" data-act="add" aria-label="Add a page inside" title="Add a page inside" tabindex="-1">${ICONS.plus}</button>` : ''}</span>
+    </div>
+    ${kids.length && open ? `<ul role="group">${kids.map((c) => treeItem(c, depth + 1)).join('')}</ul>` : ''}</li>`;
+}
+
+function markActive() {
+  $$('.de-ti.active', side).forEach((x) => x.classList.remove('active'));
+  if (current && current.id) $$(`li[data-id="${current.id}"] > .de-ti`, side).forEach((x) => x.classList.add('active'));
+  $$('[data-nav]', side).forEach((a) => a.classList.toggle('active', location.hash === `#/${a.dataset.nav}`));
+  if (location.hash === '#/tasks') $$('[data-nav="tasks/today"]', side).forEach((a) => a.classList.add('active'));
+}
+
+side.addEventListener('click', (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  const li = e.target.closest('li[data-id]');
+  const id = li && li.dataset.id;
+  if (act === 'quickadd') { quickAddDialog(); return; }
+  if (act === 'newproject') { e.preventDefault(); newProject(); return; }
+  if (act === 'toggle' && id) { if (openSet.has(id)) openSet.delete(id); else openSet.add(id); saveOpen(); renderSide(); return; }
+  if (act === 'add' && id) { newPage({ parent: id }); return; }
+  if (act === 'more' && id) { pageMenu(e.target.closest('button'), store.get(id)); return; }
+  if (act === 'newroot') { newMenu(e.target.closest('button')); return; }
+  if (act === 'new') { newMenu(e.target.closest('button')); return; }
+  if (act === 'find') { quickFind(); return; }
+  if (e.target.closest('a') && window.matchMedia('(max-width: 800px)').matches) closeSide();
+});
+side.addEventListener('contextmenu', (e) => {
+  const li = e.target.closest('li[data-id]');
+  if (!li) return;
+  e.preventDefault();
+  pageMenu({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY, width: 0, height: 0 }, store.get(li.dataset.id));
+});
+
+// Drag pages in the sidebar: above, below or inside another page.
+side.addEventListener('pointerdown', (e) => {
+  const ti = e.target.closest('.de-ti');
+  if (!ti || e.button > 0 || e.target.closest('button') || e.pointerType === 'touch') return;
+  const li = ti.parentElement;
+  const id = li.dataset.id;
+  const start = { x: e.clientX, y: e.clientY };
+  let dragging = false;
+  let target = null;
+  const line = h('<div class="de-tree-drop" hidden></div>');
+  const move = (ev) => {
+    if (!dragging && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 6) { dragging = true; document.body.append(line); ti.classList.add('dragging'); ti.setPointerCapture(ev.pointerId); }
+    if (!dragging) return;
+    const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.de-ti');
+    $$('.de-ti.drop-in', side).forEach((x) => x.classList.remove('drop-in'));
+    line.hidden = true;
+    target = null;
+    if (!over || over === ti || li.contains(over)) return;
+    const overId = over.parentElement.dataset.id;
+    const r = over.getBoundingClientRect();
+    const y = (ev.clientY - r.top) / r.height;
+    const op = store.get(overId);
+    if (y > 0.3 && y < 0.7 && op && op.kind !== 'db') { over.classList.add('drop-in'); target = { mode: 'in', id: overId }; return; }
+    target = { mode: y <= 0.3 ? 'before' : 'after', id: overId };
+    line.hidden = false;
+    line.style.top = `${(y <= 0.3 ? r.top : r.bottom) - 1}px`;
+    line.style.left = `${r.left + parseFloat(getComputedStyle(over).paddingLeft)}px`;
+    line.style.width = `${r.width - parseFloat(getComputedStyle(over).paddingLeft)}px`;
+  };
+  const up = () => {
+    ti.removeEventListener('pointermove', move); ti.removeEventListener('pointerup', up); ti.removeEventListener('pointercancel', up);
+    line.remove();
+    ti.classList.remove('dragging');
+    $$('.de-ti.drop-in', side).forEach((x) => x.classList.remove('drop-in'));
+    if (!dragging || !target) return;
+    li.dataset.dragged = '1';
+    const o = store.get(target.id);
+    if (target.mode === 'in') {
+      const kids = store.children(o.id);
+      store.update(id, { parent_id: o.id, pos: posBetween(kids.length ? kids[kids.length - 1].pos : '', '') });
+      openSet.add(o.id); saveOpen();
+    } else {
+      const sibs = store.children(o.parent_id || null).filter((x) => x.id !== id);
+      const i = sibs.findIndex((x) => x.id === o.id);
+      const pos = target.mode === 'before' ? posBetween(i > 0 ? sibs[i - 1].pos : '', o.pos) : posBetween(o.pos, sibs[i + 1] ? sibs[i + 1].pos : '');
+      store.update(id, { parent_id: o.parent_id || null, pos });
+    }
+  };
+  ti.addEventListener('pointermove', move); ti.addEventListener('pointerup', up); ti.addEventListener('pointercancel', up);
+});
+side.addEventListener('click', (e) => { const li = e.target.closest('li[data-dragged]'); if (li) { e.preventDefault(); delete li.dataset.dragged; } }, true);
+
+function newMenu(anchor) {
+  const own = [...store.pages.values()].filter((p) => p.template && !p.trashed_at && !isRow(p));
+  menu(anchor, [
+    { heading: 'New' },
+    { label: 'Page', icon: ICONS.page, kbd: 'Alt+N', onClick: () => newPage() },
+    { label: 'Database', icon: ICONS.db, onClick: () => newPage({ kind: 'db', title: '' }) },
+    { heading: 'From a template' },
+    ...STARTERS.map((s) => ({ label: s.title, icon: esc(s.icon), hint: s.hint, onClick: () => useStarter(s) })),
+    ...own.map((t) => ({ label: titleOf(t), icon: esc(iconOf(t)), hint: 'Your template', onClick: () => fromTemplate(t) })),
+  ]);
+}
+
+function useStarter(s, parent = null) {
+  if (s.kind === 'db') {
+    const db = newPage({ parent, kind: 'db', title: s.title, icon: s.icon, schema: s.schema(), open: false });
+    const rows = s.rows ? s.rows(db.schema) : [];
+    if (rows.length) store.createMany(rows.map((r, i) => ({ parent_id: db.id, pos: posBetween('', '') + i, ...r })));
+    openPage(db.id);
+    return db;
+  }
+  return newPage({ parent, title: s.title, icon: s.icon, content: starterBlocks(s) });
+}
+
+async function fromTemplate(t, parent = null) {
+  let content = [];
+  try { content = (await store.content(t.id)).content; } catch { toast('That template is not available offline'); return; }
+  const fresh = content.map((b) => ({ ...b, id: newId().slice(0, 10) }));
+  const title = t.title && /\{date\}/i.test(t.title) ? t.title.replace(/\{date\}/ig, new Date().toLocaleDateString()) : t.title;
+  if (t.kind === 'db') return newPage({ parent, kind: 'db', title, icon: t.icon, schema: schemaOf(t) });
+  return newPage({ parent, title, icon: t.icon, content: fresh });
+}
+
+// ---------- Page menu (sidebar ••• and the page's ••• button) ----------
+function pageMenu(anchor, p) {
+  if (!p) return;
+  const row = isRow(p);
+  menu(anchor, [
+    { heading: titleOf(p) },
+    { label: p.fav ? 'Remove from favourites' : 'Add to favourites', icon: ICONS.star, onClick: () => store.update(p.id, { fav: !p.fav }) },
+    { label: 'Rename', icon: '✎', onClick: async () => { const t = await promptDialog('Rename page', { value: p.title }); if (t != null) store.update(p.id, { title: t.slice(0, 500) }); } },
+    { label: 'Open in a new tab', icon: ICONS.open, onClick: () => window.open(`#/p/${p.id}`, '_blank') },
+    { label: 'Copy link', icon: ICONS.link, onClick: () => navigator.clipboard.writeText(`${location.origin}/#/p/${p.id}`).then(() => toast('Link copied')) },
+    { label: 'Duplicate', icon: ICONS.copy, onClick: () => duplicatePage(p) },
+    { label: 'Move to…', icon: '↪', onClick: () => moveDialog(p) },
+    p.kind !== 'db' ? { label: 'Add a page inside', icon: ICONS.plus, onClick: () => newPage({ parent: p.id }) } : null,
+    !row ? { label: p.template ? 'Stop using as a template' : 'Use as a template', icon: ICONS.template, onClick: () => { store.update(p.id, { template: !p.template }); toast(p.template ? 'Saved as a template. Find it under New.' : 'No longer a template'); } } : null,
+    '-',
+    { label: 'Share…', icon: ICONS.share, onClick: () => shareDialog(p) },
+    p.kind !== 'db' ? { label: 'Page history', icon: ICONS.history, onClick: () => historyDialog(p) } : null,
+    p.kind === 'db' ? { label: 'Download as CSV', icon: ICONS.export, onClick: () => downloadCsv(p) } : { label: 'Download as Markdown', icon: ICONS.export, onClick: () => exportPageMd(p, { lookup, fileUrl }) },
+    '-',
+    { label: 'Move to trash', icon: ICONS.trash, danger: true, kbd: '', onClick: () => trashPage(p) },
+  ]);
+}
+
+function trashPage(p) {
+  store.trash(p.id);
+  toast(`Moved "${titleOf(p)}" to the trash`, { action: 'Undo', onAction: () => store.restore(p.id) });
+  if (current && store.subtree(p.id).includes(current.id)) go(p.parent_id ? `/p/${p.parent_id}` : '/');
+}
+
+async function duplicatePage(p) {
+  const ids = store.subtree(p.id).filter((id) => !store.get(id)?.trashed_at);
+  if (ids.length > 200) { toast('That page has over 200 pages inside. Duplicate a smaller part.'); return; }
+  const map = new Map(ids.map((id) => [id, newId()]));
+  const list = [];
+  for (const id of ids) {
+    const src = store.get(id);
+    let content = [];
+    try { content = (await store.content(id)).content; } catch { toast('Duplicating needs a connection'); return; }
+    let text = JSON.stringify(content);
+    for (const [a, b] of map) text = text.split(a).join(b);
+    list.push({
+      id: map.get(id), parent_id: id === p.id ? p.parent_id : map.get(src.parent_id), kind: src.kind,
+      title: id === p.id ? `${titleOf(src)} (copy)` : src.title, icon: src.icon, cover: src.cover,
+      pos: id === p.id ? posBetween(src.pos, store.children(src.parent_id || null).find((x) => x.pos > src.pos)?.pos || '') : src.pos,
+      props: src.props, schema: src.schema, content: JSON.parse(text),
+    });
+  }
+  store.createMany(list);
+  openPage(map.get(p.id));
+}
+
+function moveDialog(p) {
+  pagePicker(document.querySelector('.de-crumbs') || main, (target) => {
+    if (target === undefined) return;
+    const parent = target ? target.id : null;
+    if (parent && store.subtree(p.id).includes(parent)) { toast("A page can't go inside itself"); return; }
+    if (target && target.kind === 'db' && p.kind === 'db') { toast("A database can't go inside a database"); return; }
+    const kids = store.children(parent);
+    store.update(p.id, { parent_id: parent, pos: posBetween(kids.length ? kids[kids.length - 1].pos : '', '') });
+    toast(`Moved to ${target ? titleOf(target) : 'the top level'}`);
+  }, { top: true, exclude: p.id, title: 'Move to' });
+}
+
+function pagePicker(anchor, cb, { top = false, exclude = null, title = 'Link to page', dbs = true } = {}) {
+  const el = h(`<div class="de-picker"><input type="text" placeholder="Search pages" aria-label="${esc(title)}"><div class="de-picker-list" role="listbox"></div></div>`);
+  const input = el.querySelector('input');
+  const list = el.querySelector('.de-picker-list');
+  let items = [];
+  let idx = 0;
+  const draw = () => {
+    items = findPages(input.value, 12, { rows: true }).filter((p) => !exclude || !store.subtree(exclude).includes(p.id)).filter((p) => dbs || p.kind !== 'db');
+    if (top) items.unshift({ id: null, title: 'Top level (no parent)', icon: '⌂', path: '' });
+    idx = Math.min(idx, items.length - 1);
+    list.innerHTML = items.map((p, i) => `<button type="button" class="de-mi${i === idx ? ' active' : ''}" data-i="${i}"><span class="de-mi-icon">${esc(p.id ? iconOf(p) : p.icon)}</span><span class="de-mi-label">${esc(p.id ? titleOf(p) : p.title)}</span><span class="de-mi-hint">${esc(p.path || '')}</span></button>`).join('') || '<div class="de-menu-empty">No pages found</div>';
+  };
+  let picked = false;
+  const pick = (i) => { picked = true; closeMenus(); const p = items[i]; cb(p && p.id ? store.get(p.id) : p ? null : undefined); };
+  list.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) pick(Number(b.dataset.i)); });
+  input.addEventListener('input', () => { idx = 0; draw(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); idx = Math.min(items.length - 1, idx + 1); draw(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, idx - 1); draw(); }
+    if (e.key === 'Enter') { e.preventDefault(); pick(idx); }
+  });
+  draw();
+  popover(anchor, el, { className: 'de-pop-picker', onClose: () => { if (!picked) cb(undefined); } });
+}
+
+// ---------- Page view ----------
+function closeCurrent() {
+  if (closeTasks) { closeTasks(); closeTasks = null; }
+  if (!current) return;
+  if (current.editor) current.editor.destroy();
+  if (current.db) current.db.destroy();
+  current = null;
+}
+
+async function showPage(id) {
+  const p = store.get(id);
+  if (current && current.id === id) return;
+  closeCurrent();
+  if (!p) {
+    if (!store.lastSync) { main.innerHTML = '<div class="de-loading muted">Loading…</div>'; await store.sync(); if (store.get(id)) return showPage(id); }
+    main.innerHTML = `<div class="de-empty-state"><h1>Page not found</h1><p class="muted">It may have been deleted for good.</p><p><a class="btn" href="#/">Go home</a></p></div>`;
+    return;
+  }
+  addRecent(id);
+  localStorage.setItem('dogear:last', id);
+  current = { id };
+  const row = isRow(p);
+  main.innerHTML = `
+    <div class="de-pagebar">
+      <button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button>
+      <nav class="de-crumbs" aria-label="Breadcrumbs"></nav>
+      <span class="de-saving" id="saving" aria-live="polite"></span>
+      <button type="button" class="btn small de-sharebtn" data-act="share">${ICONS.share}<span>Share</span></button>
+      <button type="button" class="icon-btn" data-act="fav" aria-pressed="${!!p.fav}" aria-label="Favourite" title="Favourite">${ICONS.star}</button>
+      <button type="button" class="icon-btn" data-act="pagemenu" aria-label="Page options" title="Page options">${ICONS.dots}</button>
+    </div>
+    <div class="de-conflict" id="conflict" hidden></div>
+    <article class="de-page${p.kind === 'db' ? ' is-db' : ''}" data-page="${p.id}">
+      <div class="de-cover" hidden></div>
+      <div class="de-head">
+        <div class="de-head-tools">
+          <button type="button" class="btn ghost small" data-act="icon">😀 <span>Add icon</span></button>
+          <button type="button" class="btn ghost small" data-act="cover">🖼 <span>Add cover</span></button>
+          ${p.template ? '<span class="de-badge">Template</span>' : ''}
+        </div>
+        <button type="button" class="de-icon" data-act="icon" aria-label="Change the icon" hidden></button>
+        <h1 class="de-title" contenteditable="true" spellcheck="true" data-ph="${p.kind === 'db' ? 'Untitled database' : 'Untitled'}" role="textbox" aria-label="Page title"></h1>
+      </div>
+      <div class="de-props" hidden></div>
+      <div class="de-body"></div>
+      <section class="de-inside" hidden></section>
+      <section class="de-backlinks" hidden></section>
+    </article>`;
+  renderCrumbs(p);
+  renderHead(p);
+  const titleEl = $('.de-title', main);
+  titleEl.textContent = p.title || '';
+  if (row) renderRowProps($('.de-props', main), p);
+  const body = $('.de-body', main);
+  if (p.kind === 'db') {
+    current.db = mountDatabase(body, p.id);
+    if (pendingFocusTitle || !p.title) { pendingFocusTitle = false; titleEl.focus(); }
+    markActive();
+    renderSide();
+    return;
+  }
+  body.innerHTML = '<div class="de-loading muted">Loading…</div>';
+  let entry;
+  try {
+    entry = await store.content(id);
+  } catch (err) {
+    if (!current || current.id !== id) return;
+    body.innerHTML = `<div class="de-empty-state"><p>${err.status === 404 ? 'This page was deleted.' : "This page isn't saved on this device yet, and there's no connection."}</p></div>`;
+    return;
+  }
+  if (!current || current.id !== id) return;
+  body.innerHTML = '';
+  const editor = createEditor(body, {
+    lookup,
+    findPage: (q, n) => findPages(q, n),
+    onChange: (blocks) => { store.update(id, { content: blocks }); },
+    openPage: (pid, o) => openPage(pid, o),
+    createChild: async (f) => newPage({ parent: id, title: f.title || '', open: false }),
+    createDb: async () => { const d = newPage({ parent: id, kind: 'db', title: 'Untitled database', open: false }); return d; },
+    pickPage: (anchor, cb) => pagePicker(anchor, (pg) => cb(pg || null)),
+    upload: (file) => uploadFile(file, id),
+    fileUrl,
+    mountDb: (el, dbId) => mountDatabase(el, dbId, { inline: true }),
+  });
+  current.editor = editor;
+  editor.setBlocks(entry.content);
+  renderInside(p, entry.content);
+  renderBacklinks(entry.backlinks || []);
+  if (entry.offline) setSaving('Offline copy');
+  if (pendingFocusTitle || (!p.title && !entry.content.length)) { pendingFocusTitle = false; titleEl.focus(); }
+  markActive();
+}
+
+function renderCrumbs(p) {
+  const crumbs = $('.de-crumbs', main);
+  if (!crumbs) return;
+  const chain = [...store.ancestors(p.id), p];
+  crumbs.innerHTML = chain.map((x, i) => `${i ? '<span class="de-crumb-sep">/</span>' : ''}<a href="#/p/${x.id}" class="de-crumb${i === chain.length - 1 ? ' current' : ''}"><span>${esc(iconOf(x))}</span> <span>${esc(titleOf(x))}</span></a>`).join('');
+}
+
+function renderHead(p) {
+  const cover = $('.de-cover', main);
+  const iconBtn = $('.de-icon', main);
+  if (!cover) return;
+  cover.hidden = !p.cover;
+  cover.dataset.cover = p.cover || '';
+  cover.innerHTML = p.cover ? `<button type="button" class="btn small de-cover-change" data-act="cover">Change cover</button>` : '';
+  iconBtn.hidden = !p.icon;
+  iconBtn.textContent = p.icon || '';
+  $('[data-act="icon"].btn', main).hidden = !!p.icon;
+  $('[data-act="cover"].btn', main).hidden = !!p.cover;
+  const fav = $('[data-act="fav"]', main);
+  if (fav) fav.setAttribute('aria-pressed', String(!!p.fav));
+  const share = $('[data-act="share"]', main);
+  if (share) share.classList.toggle('on', !!(p.share_key || p.edit_key));
+  document.title = `${p.icon ? `${p.icon} ` : ''}${titleOf(p)} · Dogear`;
+}
+
+// Pages inside this one that the content doesn't already show as page blocks.
+function renderInside(p, content) {
+  const el = $('.de-inside', main);
+  if (!el || p.kind === 'db') return;
+  const shown = new Set((content || (current && current.editor ? current.editor.getBlocks() : [])).filter((b) => b.type === 'page' || b.type === 'db').map((b) => b.page));
+  const kids = store.children(p.id).filter((c) => !shown.has(c.id) && !c.template);
+  el.hidden = !kids.length;
+  el.innerHTML = kids.length ? `<h2>Pages inside</h2><ul>${kids.map((c) => `<li><a href="#/p/${c.id}"><span>${esc(iconOf(c))}</span> ${esc(titleOf(c))}</a></li>`).join('')}</ul>` : '';
+}
+
+function renderBacklinks(list) {
+  const el = $('.de-backlinks', main);
+  if (!el) return;
+  const live = list.filter((b) => store.get(b.id) && !store.get(b.id).trashed_at);
+  el.hidden = !live.length;
+  el.innerHTML = live.length ? `<h2>Linked from</h2><ul>${live.map((b) => `<li><a href="#/p/${b.id}"><span>${esc(iconOf(store.get(b.id)))}</span> ${esc(titleOf(store.get(b.id)))}</a></li>`).join('')}</ul>` : '';
+}
+
+main.addEventListener('click', (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act) return;
+  const p = current && store.get(current.id);
+  if (act === 'side') { openSide(); return; }
+  if (!p) return;
+  const btn = e.target.closest('[data-act]');
+  if (act === 'fav') store.update(p.id, { fav: !p.fav });
+  if (act === 'pagemenu') pageMenu(btn, p);
+  if (act === 'share') shareDialog(p, btn);
+  if (act === 'icon') emojiPicker(btn, (em) => store.update(p.id, { icon: em }));
+  if (act === 'cover') {
+    menu(btn, [{ heading: 'Cover' }, ...COVERS.map((c) => ({ label: c[0].toUpperCase() + c.slice(1), icon: `<span class="de-swatch" data-cover="${c}"></span>`, checked: p.cover === c, onClick: () => store.update(p.id, { cover: c }) })), p.cover ? '-' : null, p.cover ? { label: 'Remove cover', danger: true, onClick: () => store.update(p.id, { cover: null }) } : null]);
+  }
+  if (act === 'conflict-mine') { store.forceMine(p.id, current.editor.getBlocks()); $('#conflict').hidden = true; }
+  if (act === 'conflict-theirs') { store.takeTheirs(p.id, current.conflict); $('#conflict').hidden = true; }
+});
+
+// The title: plain text, Enter goes to the first block.
+main.addEventListener('input', (e) => {
+  if (!e.target.classList.contains('de-title') || !current) return;
+  const t = e.target.textContent.replace(/\n/g, ' ');
+  if (!t && e.target.innerHTML) e.target.innerHTML = '';
+  saveTitle(current.id, t);
+});
+const saveTitle = debounce((id, t) => store.update(id, { title: t.slice(0, 500) }), 400);
+main.addEventListener('keydown', (e) => {
+  if (!e.target.classList.contains('de-title')) return;
+  if (e.key === 'Enter' || (e.key === 'ArrowDown')) {
+    e.preventDefault();
+    saveTitle.flush(current.id, e.target.textContent);
+    if (current.editor) { if (e.key === 'Enter') current.editor.newFirst(); else current.editor.focusStart(); }
+  }
+});
+main.addEventListener('paste', (e) => {
+  if (!e.target.classList.contains('de-title')) return;
+  e.preventDefault();
+  document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\s+/g, ' '));
+});
+
+function setSaving(text) { const el = $('#saving'); if (el) el.textContent = text; }
+
+// ---------- Share, history ----------
+function shareDialog(p, anchor) {
+  const isDb = p.kind === 'db';
+  const el = h(`<div class="de-share"><h3>Share "${esc(titleOf(p))}"</h3>
+    <div data-mode="share">
+      <label class="de-switch"><input type="checkbox" ${p.share_key ? 'checked' : ''} ${isDb ? 'disabled' : ''}><span>Anyone with the link can <b>read</b> this page</span></label>
+      <div class="de-share-link" hidden><input readonly aria-label="Read-only link"><button type="button" class="btn small" data-copy>Copy</button><a class="btn small" target="_blank" rel="noopener" data-view>View</a></div>
+    </div>
+    <div data-mode="edit">
+      <label class="de-switch"><input type="checkbox" ${p.edit_key ? 'checked' : ''} ${isDb ? 'disabled' : ''}><span>Anyone with the link can <b>edit the list</b> (add, tick and remove to-do items)</span></label>
+      <div class="de-share-link" hidden><input readonly aria-label="List link"><button type="button" class="btn small" data-copy>Copy</button><a class="btn small" target="_blank" rel="noopener" data-view>Open</a></div>
+    </div>
+    <p class="muted small">Good for shopping lists: people open the list link on their phone with no sign-in. Only this page is shared, not the pages inside it. Turning a link off stops it at once.</p>
+    ${isDb ? '<p class="muted small">Databases can\'t be shared yet. Share a row instead.</p>' : ''}
+    <hr><button type="button" class="btn small" data-yap>Copy to a Park Yap pad</button> <span class="muted small">to write it with others live</span></div>`);
+  const modes = { share: { key: 'share_key', path: '/share/#' }, edit: { key: 'edit_key', path: '/list/#' } };
+  const fill = () => {
+    const cur = store.get(p.id);
+    for (const [mode, m] of Object.entries(modes)) {
+      const box = el.querySelector(`[data-mode="${mode}"]`);
+      const url = cur[m.key] ? `${location.origin}${m.path}${cur[m.key]}` : '';
+      const link = box.querySelector('.de-share-link');
+      link.hidden = !url;
+      link.querySelector('input').value = url;
+      link.querySelector('[data-view]').href = url || '#';
+    }
+  };
+  el.addEventListener('change', async (e) => {
+    const wrap = e.target.closest('[data-mode]');
+    if (!wrap) return;
+    const box = e.target;
+    const mode = wrap.dataset.mode;
+    box.disabled = true;
+    try {
+      // Send any unsaved edits first, so they aren't caught up in a change from a visitor.
+      if (current && current.editor) current.editor.flush();
+      await store.flush().catch(() => {});
+      const out = await api('PATCH', `/api/v1/pages/${p.id}`, { [mode]: box.checked });
+      const cur = store.get(p.id);
+      cur.share_key = out.share_key; cur.edit_key = out.edit_key; cur.rev = out.rev;
+      const c = store.contents.get(p.id); if (c) c.rev = out.rev;
+      store.saveTree();
+      fill();
+      renderHead(cur);
+    } catch (err) { box.checked = !box.checked; toast(err.status ? err.message : 'Sharing needs a connection'); }
+    box.disabled = false;
+  });
+  el.addEventListener('click', async (e) => {
+    const copy = e.target.closest('[data-copy]');
+    if (copy) navigator.clipboard.writeText(copy.parentElement.querySelector('input').value).then(() => toast('Link copied'));
+    if (e.target.closest('[data-yap]')) copyToYap(p);
+  });
+  fill();
+  popover(anchor || $('[data-act="share"]', main) || main, el, { align: 'end', className: 'de-pop-share' });
+}
+
+async function copyToYap(p) {
+  let content = [];
+  try { content = p.kind === 'db' ? [] : (await store.content(p.id)).content; } catch { toast('This needs a connection'); return; }
+  const md = `# ${titleOf(p)}\n\n${blocksToMd(content, { lookup })}`;
+  try {
+    const out = await api('POST', '/api/v1/park/yap', { title: titleOf(p), text: md });
+    closeMenus();
+    toast('Yap pad made', { action: 'Open', onAction: () => window.open(out.url, '_blank', 'noopener'), ms: 10000 });
+  } catch (err) {
+    toast(err.code === 'not_set_up' ? 'Park is not connected yet (see the README)' : err.message || 'Park could not be reached');
+  }
+}
+
+async function historyDialog(p) {
+  const d = h(`<dialog class="de-dialog de-history"><div class="de-history-wrap"><aside><h2>Page history</h2><ul class="de-hlist"><li class="muted">Loading…</li></ul></aside>
+    <section class="de-hpreview"><p class="muted">Pick a version to see it.</p></section></div>
+    <div class="de-dialog-actions"><button type="button" class="btn" data-close>Close</button><button type="button" class="btn primary" data-restore disabled>Restore this version</button></div></dialog>`);
+  document.body.append(d);
+  d.addEventListener('close', () => d.remove());
+  d.showModal();
+  let chosen = null;
+  d.querySelector('[data-close]').onclick = () => d.close();
+  try {
+    const { versions } = await api('GET', `/api/v1/pages/${p.id}/history`);
+    const ul = d.querySelector('.de-hlist');
+    ul.innerHTML = versions.length ? versions.map((v) => `<li><button type="button" class="de-hitem" data-h="${v.id}"><strong>${esc(dateTime(v.at))}</strong><span class="muted small">${esc(v.title || 'Untitled')}</span></button></li>`).join('') : '<li class="muted">No earlier versions yet. Dogear keeps one every 10 minutes while you edit, up to 50.</li>';
+    ul.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-h]');
+      if (!b) return;
+      $$('.de-hitem', ul).forEach((x) => x.classList.toggle('active', x === b));
+      const { version } = await api('GET', `/api/v1/history/${b.dataset.h}`);
+      chosen = version;
+      d.querySelector('.de-hpreview').innerHTML = `<h1>${esc(version.title || 'Untitled')}</h1><div class="rb-doc">${renderReadOnly(version.content, { lookup, fileUrl })}</div>`;
+      d.querySelector('[data-restore]').disabled = false;
+    });
+  } catch (err) {
+    d.querySelector('.de-hlist').innerHTML = `<li class="muted">${esc(err.status ? err.message : 'History needs a connection')}</li>`;
+  }
+  d.querySelector('[data-restore]').onclick = () => {
+    if (!chosen) return;
+    store.update(p.id, { title: chosen.title, content: chosen.content });
+    d.close();
+    if (current && current.id === p.id) { closeCurrent(); showPage(p.id); }
+    toast('Restored. The version before it is in the history too.');
+  };
+}
+
+// ---------- Quick find ----------
+function quickFind() {
+  if ($('.de-find')) return;
+  const d = h(`<dialog class="de-dialog de-find" aria-label="Find a page"><div class="de-find-top">${ICONS.search}<input type="text" placeholder="Find a page, or search inside pages…" aria-label="Search"></div><div class="de-find-list" role="listbox"></div><div class="de-find-foot muted small">↑↓ to move · Enter to open · Ctrl+Enter for a new page with this title</div></dialog>`);
+  document.body.append(d);
+  const input = d.querySelector('input');
+  const list = d.querySelector('.de-find-list');
+  let items = [];
+  let idx = 0;
+  let full = [];
+  let seq = 0;
+  const draw = () => {
+    const q = input.value.trim();
+    const titles = q ? findPages(q, 12) : recent.map((id) => store.get(id)).filter((p) => p && !p.trashed_at).slice(0, 10).map((p) => ({ ...p, path: pathOf(p) }));
+    const seen = new Set(titles.map((p) => p.id));
+    items = [...titles.map((p) => ({ p })), ...full.filter((r) => !seen.has(r.id) && store.get(r.id)).map((r) => ({ p: { ...store.get(r.id), path: pathOf(store.get(r.id)) }, snippet: r.snippet }))];
+    if (q) items.push({ create: q });
+    idx = Math.min(idx, Math.max(0, items.length - 1));
+    list.innerHTML = (q ? '' : '<div class="de-menu-head">Recent</div>') + items.map((it, i) => it.create
+      ? `<button type="button" class="de-mi${i === idx ? ' active' : ''}" data-i="${i}"><span class="de-mi-icon">${ICONS.plus}</span><span class="de-mi-label">New page "${esc(it.create)}"</span></button>`
+      : `<button type="button" class="de-mi${i === idx ? ' active' : ''}" data-i="${i}"><span class="de-mi-icon">${esc(iconOf(it.p))}</span><span class="de-mi-label">${esc(titleOf(it.p))}${it.snippet ? `<small class="de-snip">${esc(it.snippet).replace(/\[\[/g, '<mark>').replace(/\]\]/g, '</mark>')}</small>` : ''}</span><span class="de-mi-hint">${esc(it.p.path || '')}</span></button>`).join('');
+    list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+  };
+  const searchServer = debounce(async () => {
+    const q = input.value.trim();
+    const my = ++seq;
+    if (q.length < 2) { full = []; draw(); return; }
+    try { const out = await api('GET', `/api/v1/search?q=${encodeURIComponent(q)}`); if (my === seq) { full = out.results; draw(); } } catch { /* offline: titles only */ }
+  }, 250);
+  const pick = (i, newTab) => {
+    const it = items[i];
+    if (!it) return;
+    d.close();
+    if (it.create) newPage({ title: it.create });
+    else if (newTab) window.open(`#/p/${it.p.id}`, '_blank');
+    else openPage(it.p.id);
+  };
+  input.addEventListener('input', () => { idx = 0; draw(); searchServer(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); idx = Math.min(items.length - 1, idx + 1); draw(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(0, idx - 1); draw(); }
+    if (e.key === 'Enter') { e.preventDefault(); if ((e.ctrlKey || e.metaKey) && input.value.trim()) { d.close(); newPage({ title: input.value.trim() }); } else pick(idx, e.shiftKey); }
+  });
+  list.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) pick(Number(b.dataset.i)); });
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  d.showModal();
+  draw();
+}
+
+// ---------- Trash ----------
+function showTrash() {
+  closeCurrent();
+  document.title = 'Trash · Dogear';
+  const roots = [...store.pages.values()].filter((p) => p.trashed_at && p.trash_root).sort((a, b) => b.trashed_at - a.trashed_at);
+  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb current">${ICONS.trash} Trash</span></nav></div>
+    <div class="de-panel"><h1>Trash</h1><p class="muted">Pages here are deleted for good after 30 days.</p>
+    <div class="de-panel-tools"><input type="search" placeholder="Filter" aria-label="Filter the trash" class="de-input">${roots.length ? '<button type="button" class="btn danger" data-act="empty">Empty the trash</button>' : ''}</div>
+    <ul class="de-trash">${roots.map((p) => `<li data-id="${p.id}"><span class="de-trash-title">${esc(iconOf(p))} ${esc(titleOf(p))}</span><span class="muted small">${esc(relTime(p.trashed_at))}${p.parent_id && store.get(p.parent_id) ? ` · from ${esc(titleOf(store.get(p.parent_id)))}` : ''}</span><span class="de-trash-actions"><button type="button" class="btn small" data-restore>Restore</button><button type="button" class="btn small danger" data-kill>Delete for good</button></span></li>`).join('') || '<li class="muted">The trash is empty.</li>'}</ul></div>`;
+  const filter = $('.de-panel-tools input', main);
+  filter.addEventListener('input', () => { const q = filter.value.toLowerCase(); $$('.de-trash li[data-id]', main).forEach((li) => { li.hidden = !li.textContent.toLowerCase().includes(q); }); });
+  main.onclick = null;
+  $('.de-trash', main).addEventListener('click', async (e) => {
+    const li = e.target.closest('li[data-id]');
+    if (!li) return;
+    const p = store.get(li.dataset.id);
+    if (e.target.closest('[data-restore]')) { store.restore(p.id); toast(`Restored "${titleOf(p)}"`); showTrash(); }
+    if (e.target.closest('[data-kill]') && await confirmDialog('Delete for good?', `"${titleOf(p)}" and every page inside it will be gone. This can't be undone.`, { ok: 'Delete', danger: true })) { store.destroy(p.id); showTrash(); }
+  });
+  const empty = $('[data-act="empty"]', main);
+  if (empty) empty.addEventListener('click', async (e) => { e.stopPropagation(); if (await confirmDialog('Empty the trash?', `${roots.length} pages and everything inside them will be gone for good.`, { ok: 'Empty', danger: true })) { store.emptyTrash(); showTrash(); } });
+  markActive();
+}
+
+// ---------- Settings, import, export ----------
+function showSettings() {
+  closeCurrent();
+  document.title = 'Settings · Dogear';
+  const t = store.totals;
+  const lim = store.limits;
+  const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
+  const mb = (n) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
+  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb current">${ICONS.settings} Settings</span></nav></div>
+    <div class="de-panel">
+      <h1>Settings</h1>
+      <section><h2>Reading and writing</h2><p class="muted small">Saved on this device.</p>
+        <label class="field">Font<select data-set="font"><option value="sans">Sans serif</option><option value="serif">Serif</option><option value="mono">Monospace</option></select></label>
+        <label class="de-switch"><input type="checkbox" data-set="wide"><span>Full width pages</span></label>
+        <label class="de-switch"><input type="checkbox" data-set="small"><span>Smaller text</span></label>
+        <label class="de-switch"><input type="checkbox" data-set="offline"><span>Keep every page on this device, so all of them open offline</span></label>
+        <p class="muted small" data-offline-status></p>
+        <p class="muted small">Light or dark: use the theme button in the apps menu (top right).</p></section>
+      <section><h2>Import</h2><p class="muted small">Markdown (.md, .txt), CSV (.csv becomes a database), a .zip of those (folders become nested pages), or a Dogear backup (.json). Imported pages go under a new "Imported" page.</p>
+        <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button></section>
+      <section><h2>Export</h2><p class="muted small">Everything as a .zip: one Markdown file per page in folders, a CSV per database, your pictures and files, and a full backup (dogear-backup.json) that Import can read back.</p>
+        <button type="button" class="btn" data-act="export">${ICONS.export} Export everything</button> <label class="de-switch inline"><input type="checkbox" checked data-files><span>Include pictures and files</span></label></section>
+      <section><h2>Storage</h2>${t && lim ? `
+        <div class="de-meter"><span>Pages</span><meter min="0" max="100" low="70" high="90" value="${pct(t.pages, lim.pages)}"></meter><span>${t.pages.toLocaleString()} of ${lim.pages.toLocaleString()}</span></div>
+        <div class="de-meter"><span>Text</span><meter min="0" max="100" low="70" high="90" value="${pct(t.bytes, lim.totalBytes)}"></meter><span>${mb(t.bytes)} of ${mb(lim.totalBytes)}</span></div>
+        <div class="de-meter"><span>Files</span><meter min="0" max="100" low="70" high="90" value="${pct(t.file_bytes, lim.totalFileBytes)}"></meter><span>${mb(t.file_bytes)} of ${(lim.totalFileBytes / 1024 ** 3).toFixed(0)} GB · ${t.files} files</span></div>` : '<p class="muted">Connect to see storage.</p>'}
+        <p class="muted small">Waiting to sync: ${store.pendingCount()} change(s). Last synced ${store.lastSync ? relTime(store.lastSync) : 'not yet'}.</p></section>
+      <section data-reminders ${IN_APP ? 'hidden' : ''}><h2>Reminders</h2><p class="muted small">Tasks with a time send a notification at that time to each device where reminders are on.</p>
+        <p class="small" data-push-status></p>
+        <button type="button" class="btn" data-act="push-on">Turn on reminders on this device</button>
+        <button type="button" class="btn" data-act="push-off" hidden>Turn off on this device</button>
+        <button type="button" class="btn ghost" data-act="push-test" hidden>Send a test</button></section>
+      <section data-devices ${IN_APP ? 'hidden' : ''}><h2>iPhone and iPad</h2><p class="muted small">Link the Dogear app on a phone or tablet. Each device gets its own key, so removing one signs only that device out.</p>
+        <ul class="de-devices"></ul>
+        <button type="button" class="btn" data-act="link-device">${ICONS.plus} Link a device…</button></section>
+      <section><h2>Keyboard</h2><p class="muted small">Press <kbd>?</kbd> anywhere for every shortcut. The essentials: <kbd>Ctrl</kbd>+<kbd>K</kbd> find, <kbd>Alt</kbd>+<kbd>N</kbd> new page, <kbd>/</kbd> in a block for the block menu, <kbd>[[</kbd> to link a page.</p></section>
+    </div>`;
+  $('[data-set="font"]', main).value = settings.font;
+  $('[data-set="wide"]', main).checked = settings.wide;
+  $('[data-set="small"]', main).checked = settings.small;
+  $('[data-set="offline"]', main).checked = !!settings.offline;
+  showOfflineStatus();
+  $('.de-panel', main).addEventListener('change', (e) => {
+    const k = e.target.dataset.set;
+    if (!k) return;
+    settings[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    saveSettings();
+  });
+  $('[data-act="import"]', main).addEventListener('click', () => {
+    const input = h('<input type="file" multiple accept=".md,.markdown,.txt,.csv,.zip,.json" hidden>');
+    document.body.append(input);
+    input.addEventListener('change', async () => {
+      const files = [...input.files];
+      input.remove();
+      if (!files.length) return;
+      toast('Importing…', { ms: 60000 });
+      try {
+        const out = await importFiles(files, { newPage, fileUpload: uploadFile, findByTitle: (t) => findPages(t, 1).find((p) => titleOf(p).toLowerCase() === t.toLowerCase())?.id });
+        toast(`Imported ${out.pages} page(s)`);
+        if (out.root) openPage(out.root);
+      } catch (err) { toast(`Import failed: ${err.message}`); }
+    });
+    input.click();
+  });
+  $('[data-act="export"]', main).addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    b.disabled = true;
+    try { await exportAll({ lookup, files: $('[data-files]', main).checked, onProgress: (t2) => toast(t2, { ms: 60000 }) }); toast('Export ready'); }
+    catch (err) { toast(`Export failed: ${err.message}`); }
+    b.disabled = false;
+  });
+  if (!IN_APP) { loadDevices(); setupReminders(); }
+  markActive();
+}
+
+// ---------- Home ----------
+function showHome() {
+  const last = localStorage.getItem('dogear:last');
+  if (last && store.get(last) && !store.get(last).trashed_at) { go(`/p/${last}`); return; }
+  const first = store.children(null).find((p) => !p.template);
+  if (first) { go(`/p/${first.id}`); return; }
+  closeCurrent();
+  document.title = 'Dogear';
+  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button></div>
+    <div class="de-panel de-welcome"><img src="/icons/icon.v1.svg" alt="" width="72" height="72"><h1>Welcome to Dogear</h1>
+    <p class="muted">Your notes, in pages inside pages. Write with blocks, keep lists in databases, and find anything with <kbd>Ctrl</kbd>+<kbd>K</kbd>.</p>
+    <p><button type="button" class="btn primary" data-start>Start with a few example pages</button> <button type="button" class="btn" data-blank>Blank page</button></p></div>`;
+  $('[data-start]', main).onclick = () => {
+    const home = newPage({ title: 'Getting started', icon: '🐾', content: starterBlocks(STARTERS.find((s) => s.id === 'welcome')), open: false });
+    useStarter(STARTERS.find((s) => s.id === 'tasks'), home.id);
+    useStarter(STARTERS.find((s) => s.id === 'journal'), home.id);
+    openPage(home.id);
+  };
+  $('[data-blank]', main).onclick = () => newPage();
+}
+
+// ---------- Tasks ----------
+let closeTasks = null;
+function showTasks(hash) {
+  closeCurrent();
+  const m = /^\/tasks(?:\/(today|upcoming|inbox|p|l))?(?:\/(.+))?$/.exec(hash) || [];
+  const view = m[1] || 'today';
+  const param = m[2] ? decodeURIComponent(m[2]) : null;
+  if (view === 'p' && param && !tasks.projects.get(param) && tasks.projects.size) { location.hash = '#/tasks/inbox'; return; }
+  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><a class="de-crumb" href="#/tasks/today">✅ Tasks</a></nav></div><div class="tk-host"></div>`;
+  closeTasks = mountTasks($('.tk-host', main), view, param);
+  markActive();
+}
+tasks.addEventListener('change', () => { renderSideSoon(); });
+let sideT = 0;
+function renderSideSoon() { clearTimeout(sideT); sideT = setTimeout(renderSide, 100); }
+
+// ---------- Routing ----------
+function route() {
+  const hash = location.hash.replace(/^#/, '') || '/';
+  closeMenus();
+  const m = /^\/p\/([A-Za-z0-9_-]+)/.exec(hash);
+  if (m) showPage(m[1]);
+  else if (hash === '/tasks' || hash.startsWith('/tasks/')) showTasks(hash);
+  else if (hash === '/trash') showTrash();
+  else if (hash === '/settings') showSettings();
+  else if (hash === '/new') { history.replaceState(null, '', '#/'); newPage(); return; }
+  else if (hash === '/find') { history.replaceState(null, '', '#/'); showHome(); quickFind(); }
+  else showHome();
+  markActive();
+  if (window.matchMedia('(max-width: 800px)').matches) closeSide();
+}
+window.addEventListener('hashchange', route);
+
+function openSide() { app.classList.add('side-open'); $('#scrim').hidden = false; }
+function closeSide() { app.classList.remove('side-open'); $('#scrim').hidden = true; }
+$('#scrim').addEventListener('click', closeSide);
+
+// ---------- Store events ----------
+store.addEventListener('tree', (e) => {
+  renderSide();
+  if (!current) { if (location.hash === '#/trash') showTrash(); else if (location.hash === '#/settings' && store.totals && !$('.de-meter', main)) showSettings(); return; }
+  const p = store.get(current.id);
+  if (!p) { if (store.lastSync) main.innerHTML = '<div class="de-empty-state"><h1>This page was deleted</h1><p><a class="btn" href="#/">Go home</a></p></div>'; return; }
+  renderCrumbs(p);
+  renderHead(p);
+  const title = $('.de-title', main);
+  if (title && document.activeElement !== title && title.textContent !== (p.title || '')) title.textContent = p.title || '';
+  if (isRow(p)) renderRowProps($('.de-props', main), p);
+  if (current.editor) { current.editor.refreshLinks(); renderInside(p); }
+  if (e.detail && e.detail.changed && e.detail.changed.includes(current.id) && !current.editor && p.kind !== 'db') { /* content arrives on reload */ }
+  // Edited on another device while open here: reload if nothing is waiting from this one.
+  const c = store.contents.get(current.id);
+  if (current.editor && !c && !store.outbox.some((o) => o.id === current.id)) { const id = current.id; closeCurrent(); showPage(id); }
+});
+store.addEventListener('reload', (e) => { if (current && current.id === e.detail.id) { const id = current.id; closeCurrent(); showPage(id); } });
+store.addEventListener('conflict', (e) => {
+  if (!current || current.id !== e.detail.id) { toast(`"${titleOf(store.get(e.detail.id))}" was changed on another device. Your edit was kept there as history.`); return; }
+  current.conflict = e.detail.page;
+  const el = $('#conflict');
+  el.hidden = false;
+  el.innerHTML = `<span>This page was changed on another device while you were editing.</span><button type="button" class="btn small" data-act="conflict-theirs">Show theirs</button><button type="button" class="btn small primary" data-act="conflict-mine">Keep mine</button>`;
+});
+store.addEventListener('signin', (e) => showSignin(e.detail));
+store.addEventListener('problem', (e) => { if (e.detail && e.detail.error) toast(e.detail.error, { ms: 6000 }); });
+store.addEventListener('status', () => {
+  const n = store.pendingCount();
+  const text = !store.online ? (n ? `Offline · ${n} to sync` : 'Offline') : store.flushing ? 'Saving…' : n ? `${n} to sync` : store.lastError ? 'Not saved yet' : 'Saved';
+  status.textContent = text;
+  status.dataset.state = !store.online ? 'offline' : n ? 'pending' : 'ok';
+  setSaving(text === 'Saved' ? '' : text);
+});
+
+function showSignin(detail) {
+  const el = $('#signin');
+  if (!el) return;
+  const code = detail && detail.code;
+  el.hidden = false;
+  el.querySelector('p').textContent = code === 'not_set_up' ? 'Dogear is not set up yet: the Worker is missing its Access settings (see the README).'
+    : code === 'token_rejected' ? `Cloudflare Access signed you in, but Dogear refused the token. ${detail.error || ''}`
+      : 'Your sign-in ran out. Sign in again to keep syncing. Edits made meanwhile are kept on this device.';
+}
+$('#signin')?.querySelector('button')?.addEventListener('click', () => location.reload());
+
+// ---------- Keys ----------
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p') && !e.target.closest?.('.blk-text, .blk-cell')) { e.preventDefault(); quickFind(); return; }
+  if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); quickFind(); return; }
+  if (e.altKey && !mod && e.code === 'KeyT') { e.preventDefault(); quickAddDialog(); return; }
+  if (e.altKey && !mod && e.code === 'KeyN') { e.preventDefault(); newPage({ parent: e.shiftKey && current ? current.id : null }); return; }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); document.querySelector('.mini-theme')?.click(); return; }
+  if (mod && e.key === '\\') { e.preventDefault(); app.classList.toggle('side-hidden'); return; }
+  if (e.key === 'Escape' && app.classList.contains('side-open')) closeSide();
+});
+
+// ---------- Start ----------
+configureDb({ openPage });
+const firstPaint = (async () => {
+  await store.init();
+  renderSide();
+  route();
+  await store.sync();
+  store.flush();
+  if (!current && location.hash.replace(/^#/, '') === '' && !$('.de-welcome')) route();
+  if ($('.de-welcome') && store.children(null).length) route();
+})();
+firstPaint.catch((err) => { console.error(err); toast('Dogear could not start. Reload the page.'); });
+
+// Share sheet (phones): a shared link or text lands in an Inbox page.
+(() => {
+  const q = new URLSearchParams(location.search);
+  const text = [q.get('share_title'), q.get('share_text'), q.get('share_url')].filter(Boolean).join('\n');
+  if (!text) return;
+  history.replaceState(null, '', '/');
+  firstPaint.then(async () => {
+    let inbox = [...store.pages.values()].find((p) => !p.trashed_at && p.title === 'Inbox' && !p.parent_id);
+    if (!inbox) inbox = newPage({ title: 'Inbox', icon: '📥', open: false });
+    let entry = { content: [] };
+    try { entry = await store.content(inbox.id); } catch { /* new or offline */ }
+    const url = q.get('share_url') || (text.match(/https?:\/\/\S+/) || [])[0];
+    const label = esc(q.get('share_title') || url || text.slice(0, 120));
+    const block = { id: newId().slice(0, 10), type: 'todo', checked: false, indent: 0, text: url ? `<a href="${esc(url)}">${label}</a>` : esc(text) };
+    store.update(inbox.id, { content: [...entry.content, block] });
+    store.contents.delete(inbox.id);
+    toast('Added to Inbox');
+    openPage(inbox.id);
+  });
+})();
+
+
+export { newPage, plain };

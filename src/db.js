@@ -1,0 +1,138 @@
+// D1 schema and migrations. The Worker applies them itself on first use (one cheap read per
+// isolate after that), so a deploy never needs a separate migration step.
+// Rules: only add numbered migrations at the end, never edit an old one, and keep each one
+// backward compatible (add columns/tables; don't drop what running code reads).
+//
+// Read budget (the D1 free read limit is shared by every app on the account):
+//   - Every query reads through an index, never "COUNT(*)" or a scan per request.
+//   - Totals (page count, bytes, file bytes) live in one `totals` row kept by triggers.
+//   - The page list is synced by "changed since", so a normal load reads only changed rows.
+
+export const MIGRATIONS = [
+  // 1: first version
+  [
+    `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
+    // One row per page. A database is a page with kind 'db' and a `schema`; its rows are
+    // child pages with `props`. Content is a JSON array of blocks (see public/assets/blocks.js).
+    `CREATE TABLE IF NOT EXISTS pages (
+      id TEXT PRIMARY KEY,
+      parent_id TEXT,
+      kind TEXT NOT NULL DEFAULT 'page',
+      title TEXT NOT NULL DEFAULT '',
+      icon TEXT, cover TEXT,
+      pos TEXT NOT NULL DEFAULT 'm',
+      fav INTEGER NOT NULL DEFAULT 0,
+      template INTEGER NOT NULL DEFAULT 0,
+      props TEXT, schema TEXT,
+      content TEXT NOT NULL DEFAULT '[]',
+      search_text TEXT NOT NULL DEFAULT '',
+      bytes INTEGER NOT NULL DEFAULT 0,
+      share_key TEXT,
+      trashed_at INTEGER, trash_root INTEGER NOT NULL DEFAULT 0,
+      rev INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS pages_updated ON pages(updated_at)`,
+    `CREATE INDEX IF NOT EXISTS pages_parent ON pages(parent_id)`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS pages_share ON pages(share_key) WHERE share_key IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS pages_trash ON pages(trashed_at) WHERE trashed_at IS NOT NULL`,
+    // Full-text search over titles and plain text.
+    `CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
+      title, search_text, content='pages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2')`,
+    `CREATE TRIGGER IF NOT EXISTS pages_ai AFTER INSERT ON pages BEGIN
+      INSERT INTO pages_fts(rowid, title, search_text) VALUES (new.rowid, new.title, new.search_text);
+      UPDATE totals SET pages = pages + 1, bytes = bytes + new.bytes WHERE id = 1; END`,
+    `CREATE TRIGGER IF NOT EXISTS pages_ad AFTER DELETE ON pages BEGIN
+      INSERT INTO pages_fts(pages_fts, rowid, title, search_text) VALUES ('delete', old.rowid, old.title, old.search_text);
+      UPDATE totals SET pages = pages - 1, bytes = bytes - old.bytes WHERE id = 1; END`,
+    `CREATE TRIGGER IF NOT EXISTS pages_au AFTER UPDATE OF title, search_text ON pages BEGIN
+      INSERT INTO pages_fts(pages_fts, rowid, title, search_text) VALUES ('delete', old.rowid, old.title, old.search_text);
+      INSERT INTO pages_fts(rowid, title, search_text) VALUES (new.rowid, new.title, new.search_text); END`,
+    `CREATE TRIGGER IF NOT EXISTS pages_bytes AFTER UPDATE OF bytes ON pages BEGIN
+      UPDATE totals SET bytes = bytes - old.bytes + new.bytes WHERE id = 1; END`,
+    // Page links (inline mentions and link blocks), for backlinks.
+    `CREATE TABLE IF NOT EXISTS links (from_id TEXT NOT NULL, to_id TEXT NOT NULL, PRIMARY KEY (from_id, to_id))`,
+    `CREATE INDEX IF NOT EXISTS links_to ON links(to_id)`,
+    // Earlier versions of a page: at most one every 10 minutes while editing, 50 per page.
+    `CREATE TABLE IF NOT EXISTS history (
+      id INTEGER PRIMARY KEY, page_id TEXT NOT NULL, at INTEGER NOT NULL,
+      title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, bytes INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE INDEX IF NOT EXISTS history_page ON history(page_id, at)`,
+    // Pages deleted for good, so other devices drop them on their next sync.
+    `CREATE TABLE IF NOT EXISTS gone (id TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS gone_at ON gone(at)`,
+    // Pictures and files in pages (the bytes are in R2 under files/<key>).
+    `CREATE TABLE IF NOT EXISTS files (
+      key TEXT PRIMARY KEY, page_id TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL,
+      size INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS files_page ON files(page_id)`,
+    `CREATE TRIGGER IF NOT EXISTS files_ai AFTER INSERT ON files BEGIN
+      UPDATE totals SET files = files + 1, file_bytes = file_bytes + new.size WHERE id = 1; END`,
+    `CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN
+      UPDATE totals SET files = files - 1, file_bytes = file_bytes - old.size WHERE id = 1; END`,
+    `CREATE TABLE IF NOT EXISTS totals (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      pages INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+      files INTEGER NOT NULL DEFAULT 0, file_bytes INTEGER NOT NULL DEFAULT 0)`,
+    `INSERT OR IGNORE INTO totals (id) VALUES (1)`,
+    `INSERT OR IGNORE INTO meta (key, value) VALUES ('installed_at', CAST(strftime('%s', 'now') AS INTEGER) * 1000)`,
+  ],
+  // 2: phone and tablet apps. Each device gets its own token; only its SHA-256 hash is kept.
+  [
+    `CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL, last_used_at INTEGER)`,
+  ],
+  // 3: lists other people can edit with a link (shopping lists): a second key, for editing.
+  [
+    `ALTER TABLE pages ADD COLUMN edit_key TEXT`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS pages_edit ON pages(edit_key) WHERE edit_key IS NOT NULL`,
+  ],
+  // 4: tasks (Inbox, Today, Upcoming, projects, labels, repeats). Synced by "changed since" like pages.
+  [
+    `CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT, icon TEXT, pos TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS projects_updated ON projects(updated_at)`,
+    `CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, title TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '', due TEXT, time TEXT, repeat TEXT, priority INTEGER NOT NULL DEFAULT 4,
+      labels TEXT NOT NULL DEFAULT '[]', pos TEXT NOT NULL, done_at INTEGER, page_id TEXT,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS tasks_updated ON tasks(updated_at)`,
+    `ALTER TABLE totals ADD COLUMN tasks INTEGER NOT NULL DEFAULT 0`,
+    `CREATE TRIGGER IF NOT EXISTS tasks_ai AFTER INSERT ON tasks BEGIN UPDATE totals SET tasks = tasks + 1 WHERE id = 1; END`,
+    `CREATE TRIGGER IF NOT EXISTS tasks_ad AFTER DELETE ON tasks BEGIN UPDATE totals SET tasks = tasks - 1 WHERE id = 1; END`,
+  ],
+  // 5: task reminders (Web Push). remind_at is worked out on the device, in its own time zone.
+  [
+    `ALTER TABLE tasks ADD COLUMN remind_at INTEGER`,
+    `CREATE INDEX IF NOT EXISTS tasks_remind ON tasks(remind_at) WHERE remind_at IS NOT NULL AND done_at IS NULL`,
+    `CREATE TABLE IF NOT EXISTS push_subs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+      name TEXT, created_at INTEGER NOT NULL)`,
+  ],
+];
+
+let ready = null; // per isolate: the schema check runs once
+
+export function resetSchemaCache() { ready = null; }
+
+export async function ensureSchema(db) {
+  if (!db) throw new Error('The DB binding is missing');
+  if (!ready) {
+    ready = (async () => {
+      let version = 0;
+      try {
+        const row = await db.prepare(`SELECT value FROM meta WHERE key = 'schema'`).first();
+        version = row ? Number(row.value) : 0;
+      } catch { version = 0; }
+      for (let i = version; i < MIGRATIONS.length; i++) {
+        const stmts = MIGRATIONS[i].map((sql) => db.prepare(sql));
+        // meta must exist before the version row is written (first migration creates it).
+        stmts.push(db.prepare(`INSERT INTO meta (key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(String(i + 1)));
+        await db.batch(stmts);
+      }
+    })().catch((err) => { ready = null; throw err; });
+  }
+  return ready;
+}
