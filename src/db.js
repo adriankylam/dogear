@@ -87,6 +87,22 @@ export const MIGRATIONS = [
     `ALTER TABLE pages ADD COLUMN edit_key TEXT`,
     `CREATE UNIQUE INDEX IF NOT EXISTS pages_edit ON pages(edit_key) WHERE edit_key IS NOT NULL`,
   ],
+  // 4: tasks (Inbox, Today, Upcoming, projects, labels, repeats). Synced by "changed since" like pages.
+  [
+    `CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT, icon TEXT, pos TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS projects_updated ON projects(updated_at)`,
+    `CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, title TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '', due TEXT, time TEXT, repeat TEXT, priority INTEGER NOT NULL DEFAULT 4,
+      labels TEXT NOT NULL DEFAULT '[]', pos TEXT NOT NULL, done_at INTEGER, page_id TEXT,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS tasks_updated ON tasks(updated_at)`,
+    `ALTER TABLE totals ADD COLUMN tasks INTEGER NOT NULL DEFAULT 0`,
+    `CREATE TRIGGER IF NOT EXISTS tasks_ai AFTER INSERT ON tasks BEGIN UPDATE totals SET tasks = tasks + 1 WHERE id = 1; END`,
+    `CREATE TRIGGER IF NOT EXISTS tasks_ad AFTER DELETE ON tasks BEGIN UPDATE totals SET tasks = tasks - 1 WHERE id = 1; END`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once

@@ -120,3 +120,16 @@ test('write guard and service token', async () => {
   r = await api('GET', '/api/v1/health');
   assert.equal(r.data.ok, true);
 });
+
+test('contents in batches for the offline copy', async () => {
+  const env = freshEnv();
+  const api = client(env);
+  await api('POST', '/api/v1/pages', { id: P(1), title: 'A', content: [{ id: 'b', type: 'p', text: 'one' }] });
+  await api('POST', '/api/v1/pages', { id: P(2), title: 'B' });
+  const r = await api('POST', '/api/v1/contents', { ids: [P(1), P(2), 'not an id!'] });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.pages.length, 2);
+  assert.equal(r.data.pages.find((p) => p.id === P(1)).content[0].text, 'one');
+  const many = await api('POST', '/api/v1/contents', { ids: Array.from({ length: 51 }, (_, i) => P(i + 100)) });
+  assert.equal(many.status, 400);
+});

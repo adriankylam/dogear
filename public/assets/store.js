@@ -145,6 +145,7 @@ class Store extends EventTarget {
         this.lastSync = Date.now();
         this.saveTree();
         this.emit('tree', { changed: data.pages.map((p) => p.id), gone: data.gone });
+        if (this.keepAll) setTimeout(() => this.keepOffline(), 1500);
       } catch (err) {
         if (err.status === 401) { this.signedOut = err.data; this.emit('signin', err.data); }
         else if (err.status >= 500 && err.data && err.data.code) this.emit('problem', err.data);
@@ -154,6 +155,38 @@ class Store extends EventTarget {
       }
     })();
     return this._syncing;
+  }
+
+  // ---- A full copy on this device (on in the iPhone app, a setting on the web) ----
+  // Fetches the contents of pages that changed since they were last kept, 50 at a time, while idle.
+  async keepOffline() {
+    if (this._keeping || !navigator.onLine) return;
+    this._keeping = true;
+    try {
+      const kept = (await kvGet('offline:revs')) || {};
+      const busy = new Set(this.outbox.map((o) => o.id));
+      const want = [...this.pages.values()].filter((p) => p.kind === 'page' && !p.trashed_at && !busy.has(p.id) && (kept[p.id] || 0) < p.rev).map((p) => p.id);
+      for (const id of Object.keys(kept)) if (!this.pages.has(id)) { delete kept[id]; kvSet(`page:${id}`, undefined); }
+      this.offlineLeft = want.length;
+      this.emit('offline');
+      for (let i = 0; i < want.length; i += 50) {
+        const data = await api('POST', '/api/v1/contents', { ids: want.slice(i, i + 50) });
+        for (const p of data.pages) {
+          if (this.outbox.some((o) => o.id === p.id)) continue; // edited here meanwhile
+          const prev = this.contents.get(p.id);
+          const entry = { content: p.content, rev: p.rev, backlinks: (prev && prev.backlinks) || [] };
+          await kvSet(`page:${p.id}`, entry);
+          kept[p.id] = p.rev;
+        }
+        this.offlineLeft = Math.max(0, want.length - i - 50);
+        await kvSet('offline:revs', kept);
+        this.emit('offline');
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      this.offlineAt = Date.now();
+    } catch { /* tried again after the next sync */ }
+    this._keeping = false;
+    this.emit('offline');
   }
 
   // ---- Reading ----

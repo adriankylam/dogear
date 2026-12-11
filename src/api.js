@@ -3,6 +3,7 @@ import { router, json, error } from './lib/http.js';
 import { searchText, pageLinks, fileKeys, ID_RE } from './text.js';
 import { deviceRoutes } from './devices.js';
 import { listRoutes } from './lists.js';
+import { taskRoutes } from './tasks.js';
 
 export const LIMITS = {
   pages: 20000,                    // pages and database rows together
@@ -179,6 +180,7 @@ export async function housekeeping(env, t = now()) {
 export function makeApi() {
   return router({
     ...deviceRoutes,
+    ...taskRoutes,
     // Page list, synced by "changed since": the page keeps a copy and asks only for changes.
     'GET /api/v1/tree': async (req, env, ctx, p, url) => {
       const db = env.DB;
@@ -199,6 +201,16 @@ export function makeApi() {
       const back = await db.prepare(`SELECT p.id, p.title, p.icon FROM links l JOIN pages p ON p.id = l.from_id
         WHERE l.to_id = ? AND p.trashed_at IS NULL LIMIT 100`).bind(id).all();
       return json({ page: rowOut(r, { content: true }), backlinks: back.results });
+    },
+
+    // Many pages' contents at once, for keeping a full copy on the device (offline use).
+    'POST /api/v1/contents': async (req, env) => {
+      const body = await readBody(req);
+      const ids = Array.isArray(body && body.ids) ? body.ids.map(String).filter((x) => ID_RE.test(x)) : [];
+      if (!ids.length) return json({ pages: [] });
+      if (ids.length > 50) return bad('At most 50 pages at a time');
+      const { results } = await env.DB.prepare(`SELECT id, rev, content FROM pages WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+      return json({ pages: results.map((r) => ({ id: r.id, rev: r.rev, content: parseJson(r.content, []) })) });
     },
 
     'POST /api/v1/pages': async (req, env) => {

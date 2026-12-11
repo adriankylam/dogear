@@ -1,0 +1,601 @@
+// Tasks: Today, Upcoming, Inbox, projects and labels, with quick add ("Buy milk tomorrow 5pm #Home p1").
+// Every task is kept on this device (IndexedDB) and synced by "changed since"; changes wait in an
+// outbox when there's no signal. Server side: src/tasks.js.
+
+import { api, newId, posBetween, kvGet, kvSet } from './store.js';
+import { $, h, ICONS, toast, menu, confirmDialog, promptDialog } from './ui.js';
+import { esc } from '/share/render.js';
+import { parseQuick, nextDue, dueLabel, timeLabel, repeatLabel, today, addDays, parseDay } from './quickadd.js';
+
+const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
+const PRIORITY = { 1: 'Priority 1', 2: 'Priority 2', 3: 'Priority 3', 4: 'No priority' };
+const REPEATS = ['every day', 'every weekday', 'every week', 'every 2 weeks', 'every month', 'every year'];
+
+// ---------- Store ----------
+class TaskStore extends EventTarget {
+  constructor() {
+    super();
+    this.tasks = new Map();
+    this.projects = new Map();
+    this.since = 0;
+    this.outbox = [];
+    this.ready = this.load();
+    this.timer = 0;
+    window.addEventListener('online', () => { this.flush(); this.sync(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.sync(); });
+    setInterval(() => { if (!document.hidden) this.sync(); }, 60000);
+  }
+
+  async load() {
+    const saved = await kvGet('tasks:list');
+    if (saved) {
+      this.since = saved.since || 0;
+      for (const t of saved.tasks || []) this.tasks.set(t.id, t);
+      for (const p of saved.projects || []) this.projects.set(p.id, p);
+    }
+    this.outbox = (await kvGet('tasks:outbox')) || [];
+    this.emit();
+    this.sync();
+    if (this.outbox.length) this.flush();
+  }
+
+  emit() { this.dispatchEvent(new Event('change')); }
+
+  save() {
+    clearTimeout(this.saveT);
+    this.saveT = setTimeout(() => kvSet('tasks:list', { since: this.since, tasks: [...this.tasks.values()], projects: [...this.projects.values()] }), 200);
+  }
+
+  async sync() {
+    if (this.syncing || !navigator.onLine) return;
+    this.syncing = true;
+    try {
+      const r = await api('GET', `/api/v1/tasks?since=${this.since}`);
+      if (r.full) { this.tasks.clear(); this.projects.clear(); }
+      // Local changes still waiting to be sent win over what the server had.
+      const waiting = new Set(this.outbox.map((o) => o.id));
+      for (const t of r.tasks) if (!waiting.has(t.id)) this.tasks.set(t.id, t);
+      for (const p of r.projects) if (!waiting.has(p.id)) this.projects.set(p.id, p);
+      for (const id of r.gone) { this.tasks.delete(id); this.projects.delete(id); }
+      this.since = r.now;
+      this.save();
+      this.emit();
+    } catch { /* offline or signed out: the page list's own sync shows that */ }
+    this.syncing = false;
+  }
+
+  queue(op) {
+    // Keep only the latest change per record.
+    this.outbox = this.outbox.filter((o) => !(o.id === op.id && o.kind === op.kind));
+    this.outbox.push(op);
+    kvSet('tasks:outbox', this.outbox);
+    this.save();
+    this.emit();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), 300);
+  }
+
+  async flush() {
+    if (this.flushing || !this.outbox.length || !navigator.onLine) return;
+    this.flushing = true;
+    const batch = this.outbox.slice(0, 200);
+    const body = { tasks: [], projects: [], delete: [], deleteProjects: [] };
+    for (const o of batch) {
+      if (o.kind === 'task') { const t = this.tasks.get(o.id); if (t) body.tasks.push({ ...t, _restored: o.restored || undefined }); }
+      if (o.kind === 'project') { const p = this.projects.get(o.id); if (p) body.projects.push(p); }
+      if (o.kind === 'delete') body.delete.push(o.id);
+      if (o.kind === 'deleteProject') body.deleteProjects.push(o.id);
+    }
+    try {
+      await api('POST', '/api/v1/tasks/batch', body);
+      this.outbox = this.outbox.filter((o) => !batch.includes(o));
+      kvSet('tasks:outbox', this.outbox);
+    } catch (err) {
+      if (err.status === 400 || err.status === 507) {
+        // The server won't take these: drop them so the rest can go, and say why.
+        this.outbox = this.outbox.filter((o) => !batch.includes(o));
+        kvSet('tasks:outbox', this.outbox);
+        toast(`A task change wasn't saved: ${err.message}`, { ms: 8000 });
+        this.since = 0; // fetch everything again to undo the local copy
+      }
+    }
+    this.flushing = false;
+    this.emit();
+    if (this.outbox.length && navigator.onLine) setTimeout(() => this.flush(), 2000);
+    else this.sync();
+  }
+
+  // ----- Changes -----
+  put(t, { restored = false } = {}) {
+    t.updated_at = Date.now();
+    this.tasks.set(t.id, t);
+    this.queue({ kind: 'task', id: t.id, restored });
+    return t;
+  }
+
+  add(fields) {
+    const siblings = this.list((t) => (t.project_id || null) === (fields.project_id || null) && (t.parent_id || null) === (fields.parent_id || null));
+    const last = siblings.sort(byPos).pop();
+    const t = {
+      id: newId(), title: '', notes: '', due: null, time: null, repeat: null, priority: 4, labels: [],
+      project_id: null, parent_id: null, page_id: null, done_at: null,
+      pos: posBetween(last ? last.pos : '', ''), created_at: Date.now(), ...fields,
+    };
+    return this.put(t);
+  }
+
+  update(id, fields) {
+    const t = this.tasks.get(id);
+    if (!t) return null;
+    return this.put({ ...t, ...fields });
+  }
+
+  // Ticking a repeating task moves it to its next date instead.
+  complete(id, done = true) {
+    const t = this.tasks.get(id);
+    if (!t) return null;
+    if (done && t.repeat && t.due) {
+      const next = nextDue(t.due, t.repeat);
+      this.update(id, { due: next });
+      return { moved: next, before: t };
+    }
+    this.update(id, { done_at: done ? Date.now() : null });
+    return { before: t };
+  }
+
+  remove(id) {
+    const gone = [id, ...this.subtasks(id, true).map((t) => t.id)];
+    const removed = gone.map((x) => this.tasks.get(x)).filter(Boolean);
+    for (const x of gone) { this.tasks.delete(x); this.queue({ kind: 'delete', id: x }); }
+    return removed;
+  }
+
+  restore(list) { for (const t of list) this.put({ ...t }, { restored: true }); }
+
+  putProject(p) { p.updated_at = Date.now(); this.projects.set(p.id, p); this.queue({ kind: 'project', id: p.id }); return p; }
+
+  addProject(name) {
+    const last = this.projectList(true).pop();
+    return this.putProject({ id: newId(), name, color: 'blue', icon: null, archived: 0, pos: posBetween(last ? last.pos : '', ''), created_at: Date.now() });
+  }
+
+  removeProject(id) {
+    for (const t of this.list((x) => x.project_id === id)) this.tasks.delete(t.id);
+    this.projects.delete(id);
+    this.queue({ kind: 'deleteProject', id });
+  }
+
+  // ----- Reading -----
+  list(fn) { return [...this.tasks.values()].filter(fn); }
+  open(fn = () => true) { return this.list((t) => !t.done_at && fn(t)); }
+  subtasks(id, deep = false) {
+    const kids = this.list((t) => t.parent_id === id).sort(byPos);
+    return deep ? kids.flatMap((k) => [k, ...this.subtasks(k.id, true)]) : kids;
+  }
+  projectList(all = false) { return [...this.projects.values()].filter((p) => all || !p.archived).sort(byPos); }
+  labels() {
+    const n = new Map();
+    for (const t of this.open()) for (const l of t.labels || []) n.set(l, (n.get(l) || 0) + 1);
+    return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }
+  counts() {
+    const d = today();
+    return {
+      today: this.open((t) => t.due && t.due <= d).length,
+      inbox: this.open((t) => !t.project_id && !t.parent_id).length,
+    };
+  }
+}
+
+const byPos = (a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : (a.created_at || 0) - (b.created_at || 0));
+const byDue = (a, b) => (a.due || '9') .localeCompare(b.due || '9') || (a.time || '99').localeCompare(b.time || '99') || a.priority - b.priority || byPos(a, b);
+
+export const tasks = new TaskStore();
+
+// ---------- Views ----------
+let mounted = null; // { el, view, param }
+
+export function taskNav() {
+  const c = tasks.counts();
+  const projects = tasks.projectList();
+  const labels = tasks.labels();
+  return `<section class="de-sec"><h2 class="de-sec-title">Tasks <button type="button" class="icon-btn tiny" data-act="quickadd" aria-label="Add a task" title="Add a task (Alt+T)">${ICONS.plus}</button></h2>
+    <ul class="de-side-links de-task-nav">
+      <li><a href="#/tasks/today" data-nav="tasks/today"><span class="tk-nav-icon tk-today">${new Date().getDate()}</span><span>Today</span>${c.today ? `<small>${c.today}</small>` : ''}</a></li>
+      <li><a href="#/tasks/upcoming" data-nav="tasks/upcoming">${ICONS.calendar}<span>Upcoming</span></a></li>
+      <li><a href="#/tasks/inbox" data-nav="tasks/inbox"><span class="tk-nav-icon">📥</span><span>Inbox</span>${c.inbox ? `<small>${c.inbox}</small>` : ''}</a></li>
+      ${projects.map((p) => `<li><a href="#/tasks/p/${esc(p.id)}" data-nav="tasks/p/${esc(p.id)}"><span class="tk-dot" data-c="${esc(p.color || 'gray')}"></span><span>${esc(p.name)}</span>${(() => { const n = tasks.open((t) => t.project_id === p.id).length; return n ? `<small>${n}</small>` : ''; })()}</a></li>`).join('')}
+      <li><a href="#/tasks/new-project" data-act="newproject" class="muted">${ICONS.plus}<span>New project</span></a></li>
+      ${labels.length ? labels.map(([l, n]) => `<li><a href="#/tasks/l/${encodeURIComponent(l)}" data-nav="tasks/l/${esc(encodeURIComponent(l))}" class="tk-label-nav"><span class="tk-nav-icon">@</span><span>${esc(l)}</span><small>${n}</small></a></li>`).join('') : ''}
+    </ul></section>`;
+}
+
+export async function newProject() {
+  const name = await promptDialog('New project', { label: 'Name', ok: 'Make project' });
+  if (!name || !name.trim()) return null;
+  const p = tasks.addProject(name.trim());
+  location.hash = `#/tasks/p/${p.id}`;
+  return p;
+}
+
+function titleFor(view, param) {
+  if (view === 'today') return { title: 'Today', icon: '📅' };
+  if (view === 'upcoming') return { title: 'Upcoming', icon: '🗓️' };
+  if (view === 'inbox') return { title: 'Inbox', icon: '📥' };
+  if (view === 'p') { const p = tasks.projects.get(param); return { title: p ? p.name : 'Project', icon: '', project: p }; }
+  if (view === 'l') return { title: `@${param}`, icon: '🏷️' };
+  return { title: 'Tasks', icon: '' };
+}
+
+// Shows a task view in `el`. Returns a function that closes it.
+export function mountTasks(el, view, param) {
+  mounted = { el, view, param, showDone: false };
+  tasks.addEventListener('change', rerender);
+  render();
+  return () => { tasks.removeEventListener('change', rerender); mounted = null; };
+}
+
+function rerender() {
+  if (!mounted) return;
+  // Don't redraw under someone typing in the quick add or a task's title.
+  const active = document.activeElement;
+  if (active && mounted.el.contains(active) && active.matches('input, textarea') && !active.closest('.tk-detail')) { mounted.dirty = true; return; }
+  render();
+}
+
+function render() {
+  const { el, view, param } = mounted;
+  const info = titleFor(view, param);
+  document.title = `${info.title} · Dogear`;
+  const d = today();
+  const sections = [];
+  const showDone = mounted.showDone;
+  if (view === 'today') {
+    const overdue = tasks.open((t) => t.due && t.due < d && !t.parent_id).sort(byDue);
+    const now = tasks.open((t) => t.due === d && !t.parent_id).sort(byDue);
+    if (overdue.length) sections.push({ title: 'Overdue', tasks: overdue, action: '<button type="button" class="btn ghost small" data-act="reschedule">Move to today</button>', overdue: true });
+    sections.push({ title: overdue.length ? `Today · ${dueLabel(d, d) && parseDay(d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}` : '', tasks: now, add: { due: d } });
+  } else if (view === 'upcoming') {
+    const overdue = tasks.open((t) => t.due && t.due < d && !t.parent_id).sort(byDue);
+    if (overdue.length) sections.push({ title: 'Overdue', tasks: overdue, action: '<button type="button" class="btn ghost small" data-act="reschedule">Move to today</button>', overdue: true });
+    for (let i = 0; i < 14; i++) {
+      const day = addDays(d, i);
+      const list = tasks.open((t) => t.due === day && !t.parent_id).sort(byDue);
+      const label = parseDay(day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+      sections.push({ title: i < 2 ? `${dueLabel(day, d)} · ${label}` : label, tasks: list, add: { due: day }, compact: !list.length });
+    }
+    const later = tasks.open((t) => t.due && t.due >= addDays(d, 14) && !t.parent_id).sort(byDue);
+    if (later.length) sections.push({ title: 'Later', tasks: later });
+  } else if (view === 'inbox') {
+    sections.push({ title: '', tasks: tasks.list((t) => !t.project_id && !t.parent_id && (showDone || !t.done_at)).sort(byPos), add: {}, tree: true });
+  } else if (view === 'p') {
+    sections.push({ title: '', tasks: tasks.list((t) => t.project_id === param && !t.parent_id && (showDone || !t.done_at)).sort(byPos), add: { project_id: param }, tree: true });
+  } else if (view === 'l') {
+    sections.push({ title: '', tasks: tasks.open((t) => (t.labels || []).includes(param)).sort(byDue), add: { labels: [param] } });
+  }
+  const total = sections.reduce((n, s) => n + s.tasks.length, 0);
+  const defaults = sections.find((s) => s.add)?.add || {};
+  const p = info.project;
+  el.innerHTML = `<div class="de-panel tk-panel">
+      <header class="tk-head"><h1>${info.icon ? `<span>${info.icon}</span> ` : p ? `<span class="tk-dot big" data-c="${esc(p.color || 'gray')}"></span> ` : ''}${esc(info.title)}</h1>
+        <div class="tk-head-tools">
+          ${view === 'inbox' || view === 'p' ? `<button type="button" class="btn ghost small" data-act="showdone">${showDone ? 'Hide done' : 'Show done'}</button>` : ''}
+          ${p ? `<button type="button" class="icon-btn small" data-act="projectmenu" aria-label="Project options">${ICONS.dots}</button>` : ''}
+        </div></header>
+      ${quickAddHtml(defaults)}
+      ${sections.map((s, i) => `<section class="tk-sec${s.compact ? ' compact' : ''}" data-sec="${i}">
+        ${s.title ? `<h2 class="tk-sec-title${s.overdue ? ' overdue' : ''}"><span>${esc(s.title)}</span>${s.action || ''}</h2>` : ''}
+        <ul class="tk-list">${s.tasks.map((t) => rowHtml(t, { view, tree: s.tree })).join('')}</ul>
+        ${s.add && view === 'upcoming' ? `<button type="button" class="tk-addday" data-act="addday" data-due="${esc(s.add.due)}">${ICONS.plus} Add task</button>` : ''}
+      </section>`).join('')}
+      ${!total && view !== 'upcoming' ? `<div class="tk-empty muted">${view === 'today' ? '🎉 Nothing due today.' : 'No tasks here yet. Type one above: try <i>Call the bank tomorrow 10am p1</i>.'}</div>` : ''}
+    </div>`;
+  mounted.sections = sections;
+  mounted.dirty = false;
+  wire(el);
+}
+
+function quickAddHtml(defaults) {
+  return `<form class="tk-quick" autocomplete="off" data-defaults="${esc(JSON.stringify(defaults))}">
+    <span class="tk-quick-plus">${ICONS.plus}</span>
+    <input class="tk-quick-input" placeholder="Add a task: Buy milk tomorrow 5pm #Home @shops p1" aria-label="Add a task" enterkeyhint="done">
+    <div class="tk-quick-chips" aria-live="polite"></div>
+  </form>`;
+}
+
+function chipsFor(parsed) {
+  const out = [];
+  if (parsed.due) out.push(`<span class="tk-chip due${parsed.due < today() ? ' overdue' : ''}">${ICONS.calendar}${esc(dueLabel(parsed.due))}${parsed.time ? ` ${esc(timeLabel(parsed.time))}` : ''}</span>`);
+  if (parsed.repeat) out.push(`<span class="tk-chip">🔁 ${esc(repeatLabel(parsed.repeat))}</span>`);
+  if (parsed.project) out.push(`<span class="tk-chip"># ${esc(typeof parsed.project === 'string' ? tasks.projects.get(parsed.project)?.name || '' : `${parsed.project.name} (new)`)}</span>`);
+  for (const l of parsed.labels) out.push(`<span class="tk-chip">@${esc(l)}</span>`);
+  if (parsed.priority < 4) out.push(`<span class="tk-chip p${parsed.priority}">P${parsed.priority}</span>`);
+  return out.join('');
+}
+
+// Adds a task from quick-add text. Returns the task or null.
+export function quickAdd(text, defaults = {}) {
+  const parsed = parseQuick(text, { projects: tasks.projectList(true) });
+  if (!parsed.title) return null;
+  let project = defaults.project_id || null;
+  if (parsed.project) project = typeof parsed.project === 'string' ? parsed.project : tasks.addProject(parsed.project.name).id;
+  const t = tasks.add({
+    title: parsed.title,
+    due: parsed.due || defaults.due || null,
+    time: parsed.time,
+    repeat: parsed.repeat,
+    priority: parsed.priority,
+    labels: [...new Set([...(defaults.labels || []), ...parsed.labels])],
+    project_id: project,
+    parent_id: defaults.parent_id || null,
+  });
+  return t;
+}
+
+function rowHtml(t, { view, tree, depth = 0 } = {}) {
+  const d = today();
+  const kids = tasks.subtasks(t.id);
+  const openKids = kids.filter((k) => !k.done_at);
+  const proj = t.project_id && tasks.projects.get(t.project_id);
+  const meta = [];
+  if (t.due) meta.push(`<span class="tk-due${t.due < d && !t.done_at ? ' overdue' : t.due === d ? ' today' : ''}">${ICONS.calendar}${esc(dueLabel(t.due, d))}${t.time ? ` ${esc(timeLabel(t.time))}` : ''}</span>`);
+  if (t.repeat) meta.push(`<span title="${esc(repeatLabel(t.repeat))}">🔁</span>`);
+  if (kids.length) meta.push(`<span>☑ ${kids.length - openKids.length}/${kids.length}</span>`);
+  if (t.notes) meta.push('<span title="Has notes">📝</span>');
+  for (const l of t.labels || []) meta.push(`<span class="tk-lab">@${esc(l)}</span>`);
+  if (proj && view !== 'p') meta.push(`<span class="tk-proj"><span class="tk-dot" data-c="${esc(proj.color || 'gray')}"></span>${esc(proj.name)}</span>`);
+  else if (!t.project_id && (view === 'today' || view === 'upcoming' || view === 'l')) meta.push('<span class="tk-proj">📥 Inbox</span>');
+  const row = `<li class="tk-item${t.done_at ? ' done' : ''}" data-id="${esc(t.id)}" style="--depth:${depth}">
+    <button type="button" class="tk-check p${t.priority}" data-act="check" aria-label="${t.done_at ? 'Mark not done' : 'Complete'}" aria-pressed="${!!t.done_at}">${ICONS.check}</button>
+    <div class="tk-body" data-act="open" tabindex="0" role="button">
+      <div class="tk-title">${linkify(t.title) || '<span class="muted">Untitled</span>'}</div>
+      ${meta.length ? `<div class="tk-meta">${meta.join('')}</div>` : ''}
+    </div>
+    <button type="button" class="icon-btn small tk-more" data-act="more" aria-label="More">${ICONS.dots}</button>
+  </li>`;
+  if (!tree || !kids.length || depth > 4) return row;
+  const show = kids.filter((k) => mounted.showDone || !k.done_at);
+  return row + show.map((k) => rowHtml(k, { view, tree, depth: depth + 1 })).join('');
+}
+
+function linkify(text) {
+  return esc(text).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)"']/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)}</a>`);
+}
+
+function completeWithUndo(id) {
+  const t = tasks.tasks.get(id);
+  if (!t) return;
+  if (t.done_at) { tasks.complete(id, false); return; }
+  if (navigator.vibrate) navigator.vibrate(10);
+  const res = tasks.complete(id, true);
+  const msg = res.moved ? `Next: ${dueLabel(res.moved)}` : 'Done';
+  toast(msg, { action: 'Undo', onAction: () => tasks.put({ ...res.before }), ms: 5000 });
+}
+
+function wire(el) {
+  const form = $('.tk-quick', el);
+  const input = $('.tk-quick-input', form);
+  const chips = $('.tk-quick-chips', form);
+  const defaults = JSON.parse(form.dataset.defaults || '{}');
+  input.addEventListener('input', () => { chips.innerHTML = chipsFor(parseQuick(input.value, { projects: tasks.projectList(true) })); });
+  input.addEventListener('blur', () => { if (mounted && mounted.dirty) setTimeout(() => { if (document.activeElement !== input) render(); }, 0); });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = quickAdd(input.value, defaults);
+    if (!t) return;
+    input.value = '';
+    chips.innerHTML = '';
+    render();
+    $('.tk-quick-input', mounted.el).focus();
+  });
+  el.onclick = (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn || e.target.closest('a[href^="http"]')) return;
+    const li = btn.closest('.tk-item');
+    const id = li && li.dataset.id;
+    const act = btn.dataset.act;
+    if (act === 'check' && id) completeWithUndo(id);
+    if (act === 'open' && id) openTask(id);
+    if (act === 'more' && id) taskMenu(btn, id);
+    if (act === 'showdone') { mounted.showDone = !mounted.showDone; render(); }
+    if (act === 'reschedule') {
+      const d = today();
+      for (const t of tasks.open((x) => x.due && x.due < d)) tasks.update(t.id, { due: d });
+      toast('Moved to today');
+    }
+    if (act === 'addday') {
+      const day = btn.dataset.due;
+      const f = h(`<form class="tk-quick inline" autocomplete="off"><input class="tk-quick-input" placeholder="Task for ${esc(dueLabel(day))}" aria-label="New task"></form>`);
+      btn.replaceWith(f);
+      const i = $('input', f);
+      i.focus();
+      f.addEventListener('submit', (ev) => { ev.preventDefault(); if (quickAdd(i.value, { due: day })) { i.value = ''; } });
+      i.addEventListener('blur', () => { if (!i.value) render(); });
+    }
+    if (act === 'projectmenu') projectMenu(btn, mounted.param);
+  };
+  el.onkeydown = (e) => {
+    if (e.target.matches('.tk-body') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTask(e.target.closest('.tk-item').dataset.id); }
+  };
+}
+
+function taskMenu(anchor, id) {
+  const t = tasks.tasks.get(id);
+  const d = today();
+  menu(anchor, [
+    { label: 'Today', icon: '📅', onClick: () => tasks.update(id, { due: d }) },
+    { label: 'Tomorrow', icon: '🌅', onClick: () => tasks.update(id, { due: addDays(d, 1) }) },
+    { label: 'Next week', icon: '➡️', onClick: () => tasks.update(id, { due: addDays(d, 7 - ((parseDay(d).getDay() + 6) % 7)) }) },
+    { label: 'No date', icon: '⊘', onClick: () => tasks.update(id, { due: null, time: null, repeat: null }) },
+    '-',
+    { label: 'Priority', icon: '🚩', submenu: () => [1, 2, 3, 4].map((n) => ({ label: PRIORITY[n], checked: t.priority === n, onClick: () => tasks.update(id, { priority: n }) })) },
+    { label: 'Move to', icon: '#', submenu: () => [{ label: 'Inbox', checked: !t.project_id, onClick: () => tasks.update(id, { project_id: null }) },
+      ...tasks.projectList().map((p) => ({ label: p.name, checked: t.project_id === p.id, onClick: () => tasks.update(id, { project_id: p.id }) }))] },
+    { label: 'Add subtask', icon: ICONS.plus, onClick: () => openTask(id, { focusSub: true }) },
+    { label: 'Duplicate', icon: ICONS.copy, onClick: () => tasks.add({ ...t, id: undefined, done_at: null, pos: undefined, created_at: Date.now() }) },
+    '-',
+    { label: 'Delete', icon: ICONS.trash, danger: true, onClick: () => deleteWithUndo(id) },
+  ]);
+}
+
+function deleteWithUndo(id) {
+  const removed = tasks.remove(id);
+  closeDetail();
+  toast(removed.length > 1 ? `Deleted with ${removed.length - 1} subtask(s)` : 'Task deleted', { action: 'Undo', onAction: () => tasks.restore(removed), ms: 6000 });
+}
+
+function projectMenu(anchor, id) {
+  const p = tasks.projects.get(id);
+  if (!p) return;
+  menu(anchor, [
+    { label: 'Rename…', icon: '✏️', onClick: async () => { const name = await promptDialog('Rename project', { value: p.name }); if (name && name.trim()) tasks.putProject({ ...p, name: name.trim() }); } },
+    { label: 'Colour', icon: '🎨', submenu: () => COLORS.map((c) => ({ label: c[0].toUpperCase() + c.slice(1), icon: `<span class="tk-dot" data-c="${c}"></span>`, checked: p.color === c, onClick: () => tasks.putProject({ ...p, color: c }) })) },
+    { label: p.archived ? 'Unarchive' : 'Archive', icon: '🗄️', onClick: () => { tasks.putProject({ ...p, archived: p.archived ? 0 : 1 }); if (!p.archived) location.hash = '#/tasks/inbox'; } },
+    '-',
+    { label: 'Delete project…', icon: ICONS.trash, danger: true, onClick: async () => {
+      const n = tasks.list((t) => t.project_id === id).length;
+      if (!(await confirmDialog(`Delete "${p.name}"?`, n ? `Its ${n} task(s) are deleted too. This can't be undone.` : 'This can\'t be undone.', { ok: 'Delete', danger: true }))) return;
+      tasks.removeProject(id);
+      location.hash = '#/tasks/inbox';
+    } },
+  ]);
+}
+
+// ---------- Task details ----------
+let detail = null;
+
+function closeDetail() {
+  if (!detail) return;
+  const d = detail;
+  detail = null;
+  d.save();
+  d.el.close();
+}
+
+export function openTask(id, { focusSub = false } = {}) {
+  const t = tasks.tasks.get(id);
+  if (!t) return;
+  if (detail) closeDetail();
+  const el = h(`<dialog class="de-dialog tk-detail" aria-label="Task">
+    <div class="tk-detail-top">
+      <button type="button" class="tk-check p${t.priority}" data-act="check" aria-label="Complete">${ICONS.check}</button>
+      <textarea class="tk-d-title" rows="1" maxlength="1000" aria-label="Task"></textarea>
+      <button type="button" class="icon-btn small" data-act="close" aria-label="Close">${ICONS.close}</button>
+    </div>
+    <textarea class="tk-d-notes" rows="3" placeholder="Notes" aria-label="Notes"></textarea>
+    <div class="tk-d-grid">
+      <label>Date<input type="date" class="tk-d-due"></label>
+      <label>Time<input type="time" class="tk-d-time"></label>
+      <label>Repeat<select class="tk-d-repeat"><option value="">Doesn't repeat</option>${REPEATS.map((r) => `<option value="${r}">${repeatLabel(r)}</option>`).join('')}</select></label>
+      <label>Priority<select class="tk-d-priority">${[1, 2, 3, 4].map((n) => `<option value="${n}">${PRIORITY[n]}</option>`).join('')}</select></label>
+      <label>Project<select class="tk-d-project"><option value="">📥 Inbox</option>${tasks.projectList().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
+      <label>Labels<input class="tk-d-labels" placeholder="shops, work"></label>
+    </div>
+    <h3 class="tk-d-h">Subtasks</h3>
+    <ul class="tk-list tk-d-subs"></ul>
+    <form class="tk-quick inline tk-d-addsub" autocomplete="off"><span class="tk-quick-plus">${ICONS.plus}</span><input placeholder="Add a subtask" aria-label="Add a subtask"></form>
+    <div class="tk-d-foot muted small"><span class="tk-d-when"></span><button type="button" class="btn small danger" data-act="delete">${ICONS.trash} Delete</button></div>
+  </dialog>`);
+  document.body.append(el);
+  const q = (s) => $(s, el);
+  const fill = () => {
+    const cur = tasks.tasks.get(id);
+    if (!cur) { closeDetail(); return; }
+    if (document.activeElement !== q('.tk-d-title')) q('.tk-d-title').value = cur.title;
+    if (document.activeElement !== q('.tk-d-notes')) q('.tk-d-notes').value = cur.notes || '';
+    q('.tk-d-due').value = cur.due || '';
+    q('.tk-d-time').value = cur.time || '';
+    q('.tk-d-time').disabled = !cur.due;
+    const rep = q('.tk-d-repeat');
+    if (cur.repeat && !REPEATS.includes(cur.repeat) && !rep.querySelector(`option[value="${cur.repeat}"]`)) rep.append(h(`<option value="${esc(cur.repeat)}">${esc(repeatLabel(cur.repeat))}</option>`));
+    rep.value = cur.repeat || '';
+    q('.tk-d-priority').value = String(cur.priority);
+    q('.tk-d-project').value = cur.project_id || '';
+    if (document.activeElement !== q('.tk-d-labels')) q('.tk-d-labels').value = (cur.labels || []).join(', ');
+    const top = q('.tk-detail-top .tk-check');
+    top.className = `tk-check p${cur.priority}`;
+    top.setAttribute('aria-pressed', String(!!cur.done_at));
+    el.classList.toggle('done', !!cur.done_at);
+    q('.tk-d-subs').innerHTML = tasks.subtasks(id).map((k) => rowHtml(k, { view: 'sub' })).join('');
+    q('.tk-d-when').textContent = `Added ${new Date(cur.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}${cur.done_at ? ` · done ${new Date(cur.done_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}`;
+    autosize(q('.tk-d-title'));
+  };
+  const save = () => {
+    const cur = tasks.tasks.get(id);
+    if (!cur) return;
+    const title = q('.tk-d-title').value.replace(/\n/g, ' ').trim();
+    const notes = q('.tk-d-notes').value;
+    const labels = [...new Set(q('.tk-d-labels').value.split(',').map((x) => x.trim().replace(/^@/, '')).filter(Boolean))];
+    if (title !== cur.title || notes !== (cur.notes || '') || labels.join(',') !== (cur.labels || []).join(',')) tasks.update(id, { title: title || cur.title, notes, labels });
+  };
+  detail = { el, id, save, fill };
+  const onChange = () => { if (detail && detail.id === id) fill(); };
+  tasks.addEventListener('change', onChange);
+  el.addEventListener('close', () => { tasks.removeEventListener('change', onChange); save(); el.remove(); if (detail && detail.id === id) detail = null; });
+  el.addEventListener('change', (e) => {
+    const cur = tasks.tasks.get(id);
+    if (!cur) return;
+    if (e.target.matches('.tk-d-due')) {
+      const due = e.target.value || null;
+      tasks.update(id, { due, ...(due ? {} : { time: null, repeat: null }) });
+    }
+    if (e.target.matches('.tk-d-time')) tasks.update(id, { time: e.target.value || null });
+    if (e.target.matches('.tk-d-repeat')) tasks.update(id, { repeat: e.target.value || null, due: cur.due || (e.target.value ? today() : null) });
+    if (e.target.matches('.tk-d-priority')) tasks.update(id, { priority: Number(e.target.value) });
+    if (e.target.matches('.tk-d-project')) {
+      const project_id = e.target.value || null;
+      tasks.update(id, { project_id });
+      for (const k of tasks.subtasks(id, true)) tasks.update(k.id, { project_id });
+    }
+    if (e.target.matches('.tk-d-labels, .tk-d-title, .tk-d-notes')) save();
+  });
+  q('.tk-d-title').addEventListener('input', (e) => autosize(e.target));
+  q('.tk-d-title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); q('.tk-d-notes').focus(); } });
+  q('.tk-d-addsub').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const i = $('input', e.target);
+    const cur = tasks.tasks.get(id);
+    if (quickAdd(i.value, { parent_id: id, project_id: cur.project_id })) i.value = '';
+  });
+  el.addEventListener('click', (e) => {
+    if (e.target === el) { closeDetail(); return; } // the backdrop
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const sub = btn.closest('.tk-item');
+    if (btn.dataset.act === 'close') closeDetail();
+    if (btn.dataset.act === 'delete' && !sub) deleteWithUndo(id);
+    if (btn.dataset.act === 'check') completeWithUndo(sub ? sub.dataset.id : id);
+    if (btn.dataset.act === 'open' && sub) openTask(sub.dataset.id);
+    if (btn.dataset.act === 'more' && sub) taskMenu(btn, sub.dataset.id);
+  });
+  fill();
+  el.showModal();
+  autosize(q('.tk-d-title'));
+  if (focusSub) $('input', q('.tk-d-addsub')).focus();
+  else q('.tk-d-title').focus();
+}
+
+function autosize(t) { if (!t.isConnected || !t.offsetParent) return; t.style.height = 'auto'; t.style.height = `${Math.max(28, t.scrollHeight)}px`; }
+
+// Alt+T from anywhere: a small quick-add box.
+export function quickAddDialog(defaults = {}) {
+  const el = h(`<dialog class="de-dialog tk-quickdlg" aria-label="Add a task"><form class="tk-quick" autocomplete="off">
+    <span class="tk-quick-plus">${ICONS.plus}</span><input class="tk-quick-input" placeholder="Buy milk tomorrow 5pm #Home @shops p1" aria-label="Add a task" enterkeyhint="done">
+    <div class="tk-quick-chips"></div></form><p class="muted small">Enter adds it. Dates, times, <b>#project</b>, <b>@label</b>, <b>p1</b> to <b>p4</b> and <b>every week</b> are read from the text.</p></dialog>`);
+  document.body.append(el);
+  const input = $('input', el);
+  const chips = $('.tk-quick-chips', el);
+  input.addEventListener('input', () => { chips.innerHTML = chipsFor(parseQuick(input.value, { projects: tasks.projectList(true) })); });
+  $('form', el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = quickAdd(input.value, defaults);
+    if (!t) return;
+    el.close();
+    toast(`Added to ${t.project_id ? tasks.projects.get(t.project_id)?.name || 'a project' : 'Inbox'}${t.due ? `, ${dueLabel(t.due)}` : ''}`, { action: 'Open', onAction: () => openTask(t.id) });
+  });
+  el.addEventListener('click', (e) => { if (e.target === el) el.close(); });
+  el.addEventListener('close', () => el.remove());
+  el.showModal();
+  input.focus();
+}
+

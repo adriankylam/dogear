@@ -8,6 +8,7 @@ import { mountDatabase, renderRowProps, defaultSchema, configure as configureDb,
 import { blocksToMd } from './md.js';
 import { STARTERS, starterBlocks } from './templates.js';
 import { importFiles, exportAll, exportPageMd } from './transfer.js';
+import { tasks, taskNav, mountTasks, newProject, quickAddDialog } from './tasks.js';
 
 // Inside the iPhone or iPad app (it sets data-shell before the page loads).
 const IN_APP = document.documentElement.dataset.shell === 'ios';
@@ -20,13 +21,14 @@ let current = null; // { id, editor, db, unsub }
 const COVERS = ['sky', 'dusk', 'meadow', 'sand', 'rose', 'slate', 'ocean', 'paper'];
 
 // ---------- Settings (this device) ----------
-const settings = Object.assign({ wide: false, font: 'sans', small: false }, JSON.parse(localStorage.getItem('dogear:settings') || '{}'));
+const settings = Object.assign({ wide: false, font: 'sans', small: false, offline: IN_APP }, JSON.parse(localStorage.getItem('dogear:settings') || '{}'));
 function applySettings() {
   document.documentElement.dataset.font = settings.font;
   document.documentElement.classList.toggle('de-wide', !!settings.wide);
   document.documentElement.classList.toggle('de-small', !!settings.small);
 }
-function saveSettings() { localStorage.setItem('dogear:settings', JSON.stringify(settings)); applySettings(); }
+function saveSettings() { localStorage.setItem('dogear:settings', JSON.stringify(settings)); applySettings(); store.keepAll = !!settings.offline; if (store.keepAll) store.keepOffline(); }
+store.keepAll = !!settings.offline;
 applySettings();
 
 const openSet = new Set(JSON.parse(localStorage.getItem('dogear:open') || '[]'));
@@ -98,6 +100,7 @@ function renderSide() {
   const roots = store.children(null).filter((p) => !p.template);
   const scroll = $('.de-tree-wrap', side)?.scrollTop || 0;
   side.querySelector('.de-side-body').innerHTML = `
+    ${taskNav()}
     ${favs.length ? `<section class="de-sec"><h2 class="de-sec-title">Favourites</h2><ul class="de-tree" role="tree">${favs.map((p) => treeItem(p, 0, true)).join('')}</ul></section>` : ''}
     <section class="de-sec"><h2 class="de-sec-title">Pages <button type="button" class="icon-btn tiny" data-act="newroot" aria-label="New page" title="New page">${ICONS.plus}</button></h2>
       <ul class="de-tree" role="tree" data-root="1">${roots.map((p) => treeItem(p, 0)).join('') || '<li class="de-tree-empty muted">No pages yet</li>'}</ul></section>
@@ -108,9 +111,17 @@ function renderSide() {
     </ul>`;
   const wrap = $('.de-tree-wrap', side);
   if (wrap) wrap.scrollTop = scroll;
-  if (!IN_APP) loadDevices();
   markActive();
 }
+
+function showOfflineStatus() {
+  const el = $('[data-offline-status]', main);
+  if (!el) return;
+  el.textContent = !settings.offline ? 'Off: pages you have opened before still open offline.'
+    : store.offlineLeft ? `Copying pages to this device: ${store.offlineLeft} to go.`
+    : store.offlineAt ? 'Every page is on this device.' : 'Copying pages to this device…';
+}
+store.addEventListener('offline', showOfflineStatus);
 
 // ---------- Linked phones and tablets ----------
 async function loadDevices() {
@@ -169,12 +180,15 @@ function markActive() {
   $$('.de-ti.active', side).forEach((x) => x.classList.remove('active'));
   if (current && current.id) $$(`li[data-id="${current.id}"] > .de-ti`, side).forEach((x) => x.classList.add('active'));
   $$('[data-nav]', side).forEach((a) => a.classList.toggle('active', location.hash === `#/${a.dataset.nav}`));
+  if (location.hash === '#/tasks') $$('[data-nav="tasks/today"]', side).forEach((a) => a.classList.add('active'));
 }
 
 side.addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   const li = e.target.closest('li[data-id]');
   const id = li && li.dataset.id;
+  if (act === 'quickadd') { quickAddDialog(); return; }
+  if (act === 'newproject') { e.preventDefault(); newProject(); return; }
   if (act === 'toggle' && id) { if (openSet.has(id)) openSet.delete(id); else openSet.add(id); saveOpen(); renderSide(); return; }
   if (act === 'add' && id) { newPage({ parent: id }); return; }
   if (act === 'more' && id) { pageMenu(e.target.closest('button'), store.get(id)); return; }
@@ -364,6 +378,7 @@ function pagePicker(anchor, cb, { top = false, exclude = null, title = 'Link to 
 
 // ---------- Page view ----------
 function closeCurrent() {
+  if (closeTasks) { closeTasks(); closeTasks = null; }
   if (!current) return;
   if (current.editor) current.editor.destroy();
   if (current.db) current.db.destroy();
@@ -731,6 +746,8 @@ function showSettings() {
         <label class="field">Font<select data-set="font"><option value="sans">Sans serif</option><option value="serif">Serif</option><option value="mono">Monospace</option></select></label>
         <label class="de-switch"><input type="checkbox" data-set="wide"><span>Full width pages</span></label>
         <label class="de-switch"><input type="checkbox" data-set="small"><span>Smaller text</span></label>
+        <label class="de-switch"><input type="checkbox" data-set="offline"><span>Keep every page on this device, so all of them open offline</span></label>
+        <p class="muted small" data-offline-status></p>
         <p class="muted small">Light or dark: use the theme button in the apps menu (top right).</p></section>
       <section><h2>Import</h2><p class="muted small">Markdown (.md, .txt), CSV (.csv becomes a database), a .zip of those (folders become nested pages), or a Dogear backup (.json). Imported pages go under a new "Imported" page.</p>
         <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button></section>
@@ -749,6 +766,8 @@ function showSettings() {
   $('[data-set="font"]', main).value = settings.font;
   $('[data-set="wide"]', main).checked = settings.wide;
   $('[data-set="small"]', main).checked = settings.small;
+  $('[data-set="offline"]', main).checked = !!settings.offline;
+  showOfflineStatus();
   $('.de-panel', main).addEventListener('change', (e) => {
     const k = e.target.dataset.set;
     if (!k) return;
@@ -778,6 +797,7 @@ function showSettings() {
     catch (err) { toast(`Export failed: ${err.message}`); }
     b.disabled = false;
   });
+  if (!IN_APP) loadDevices();
   markActive();
 }
 
@@ -802,12 +822,29 @@ function showHome() {
   $('[data-blank]', main).onclick = () => newPage();
 }
 
+// ---------- Tasks ----------
+let closeTasks = null;
+function showTasks(hash) {
+  closeCurrent();
+  const m = /^\/tasks(?:\/(today|upcoming|inbox|p|l))?(?:\/(.+))?$/.exec(hash) || [];
+  const view = m[1] || 'today';
+  const param = m[2] ? decodeURIComponent(m[2]) : null;
+  if (view === 'p' && param && !tasks.projects.get(param) && tasks.projects.size) { location.hash = '#/tasks/inbox'; return; }
+  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><a class="de-crumb" href="#/tasks/today">✅ Tasks</a></nav></div><div class="tk-host"></div>`;
+  closeTasks = mountTasks($('.tk-host', main), view, param);
+  markActive();
+}
+tasks.addEventListener('change', () => { renderSideSoon(); });
+let sideT = 0;
+function renderSideSoon() { clearTimeout(sideT); sideT = setTimeout(renderSide, 100); }
+
 // ---------- Routing ----------
 function route() {
   const hash = location.hash.replace(/^#/, '') || '/';
   closeMenus();
   const m = /^\/p\/([A-Za-z0-9_-]+)/.exec(hash);
   if (m) showPage(m[1]);
+  else if (hash === '/tasks' || hash.startsWith('/tasks/')) showTasks(hash);
   else if (hash === '/trash') showTrash();
   else if (hash === '/settings') showSettings();
   else if (hash === '/new') { history.replaceState(null, '', '#/'); newPage(); return; }
@@ -873,6 +910,7 @@ document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p') && !e.target.closest?.('.blk-text, .blk-cell')) { e.preventDefault(); quickFind(); return; }
   if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); quickFind(); return; }
+  if (e.altKey && !mod && e.code === 'KeyT') { e.preventDefault(); quickAddDialog(); return; }
   if (e.altKey && !mod && e.code === 'KeyN') { e.preventDefault(); newPage({ parent: e.shiftKey && current ? current.id : null }); return; }
   if (mod && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); document.querySelector('.mini-theme')?.click(); return; }
   if (mod && e.key === '\\') { e.preventDefault(); app.classList.toggle('side-hidden'); return; }
