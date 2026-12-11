@@ -22,6 +22,11 @@ iPhone app (`ios/`).
   are kept in IndexedDB and synced later. Settings › "Keep every page on this device" (on by
   default in the iPhone app) copies every page so all of them open offline.
 - **Import and export**: Markdown, CSV, zip of folders, and a full JSON backup.
+- **Park and Bone** (through Park's `ParkDogear` RPC entrypoint, service binding `PARK`, see
+  `src/park.js`): Share › "Copy to a Park Yap pad" writes a page with others live; Settings ›
+  "Import a Leash board" turns a Leash board into a database (Status = its lists, Board view);
+  a file or picture's block menu › "Send as a Bone link" makes a 30-day Bone share link and
+  copies it. Without the binding these say Park isn't connected.
 - **iPhone app**: see [ios/README.md](ios/README.md).
 
 ## How it works

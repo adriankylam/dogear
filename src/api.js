@@ -5,6 +5,7 @@ import { deviceRoutes } from './devices.js';
 import { listRoutes } from './lists.js';
 import { taskRoutes } from './tasks.js';
 import { pushRoutes } from './push.js';
+import { parkRoutes } from './park.js';
 
 export const LIMITS = {
   pages: 20000,                    // pages and database rows together
@@ -180,6 +181,7 @@ export async function housekeeping(env, t = now()) {
 
 export function makeApi() {
   return router({
+    ...parkRoutes({ createPages, randomKey, limits: LIMITS }),
     ...deviceRoutes,
     ...taskRoutes,
     ...pushRoutes,

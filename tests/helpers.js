@@ -8,7 +8,7 @@ export function fakeR2() {
   return {
     store,
     async put(key, buf, opts = {}) { store.set(key, { buf: new Uint8Array(buf), type: opts.httpMetadata && opts.httpMetadata.contentType }); },
-    async get(key) { const o = store.get(key); return o ? { body: o.buf } : null; },
+    async get(key) { const o = store.get(key); return o ? { body: o.buf, arrayBuffer: async () => o.buf.slice().buffer } : null; },
     async delete(keys) { for (const k of [].concat(keys)) store.delete(k); },
   };
 }

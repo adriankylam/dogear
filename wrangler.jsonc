@@ -39,5 +39,8 @@
     "bindings": [{ "name": "REMINDERS", "class_name": "Reminders" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Reminders"] }],
+  // Park (Yap pads, Leash import, Bone links) over RPC: Park's ParkDogear entrypoint.
+  // Park must have that entrypoint deployed first (park PR "Add a Dogear entrypoint").
+  "services": [{ "binding": "PARK", "service": "park", "entrypoint": "ParkDogear" }],
   "observability": { "enabled": true }
 }
