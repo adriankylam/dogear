@@ -1,7 +1,7 @@
 // Dogear's block editor. Each block is its own contenteditable element; the model is a flat
 // array of blocks (see /share/render.js). Text edits update the model as you type; changes
 // that move blocks around re-render. Undo/redo work on whole-page snapshots.
-import { TYPES, COLORS, esc, cleanInline, plain, linkPages, listNumbers, hiddenByToggle, formatSize, safeUrl } from '/share/render.js';
+import { TYPES, COLORS, blockColor, esc, cleanInline, plain, linkPages, listNumbers, hiddenByToggle, formatSize, safeUrl } from '/share/render.js';
 import { h, menu, popover, closeMenus, place, ICONS, emojiPicker, toast, debounce } from './ui.js';
 import { newId } from './store.js';
 import { textToBlocks, blocksToMd, looksLikeMarkdown, mdInline } from './md.js';
@@ -167,7 +167,7 @@ export function createEditor(root, opts) {
   function renderBlock(b, nums) {
     const type = TYPES[b.type] ? b.type : 'p';
     const el = h(`<div class="blk blk-${type}" data-id="${b.id}" style="--indent:${Math.min(MAX_INDENT, b.indent || 0)}"></div>`);
-    if (COLORS.includes(b.color)) el.dataset.c = b.color;
+    if (blockColor(b.color)) el.dataset.c = b.color;
     const gutter = h(`<div class="blk-gutter" contenteditable="false"><button type="button" class="blk-add" tabindex="-1" aria-label="Add a block below" title="Add a block below">${ICONS.plus}</button><button type="button" class="blk-handle" tabindex="-1" aria-label="Drag to move, click for options" title="Drag to move · Click for options">${ICONS.grip}</button></div>`);
     el.append(gutter);
     const main = h('<div class="blk-main"></div>');

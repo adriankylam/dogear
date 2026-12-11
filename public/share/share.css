@@ -1,0 +1,25 @@
+/* Shared page. Base colours and font come from the shared stylesheet (var(--mini-*)). */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--mini-bg); color: var(--mini-text); font: 16px/1.6 var(--mini-font); }
+.muted { color: var(--mini-muted); }
+.small { font-size: .85rem; }
+.sh-main { max-width: 760px; margin: 0 auto; padding: 0 24px 80px; }
+.sh-msg { margin: 16vh 0; text-align: center; }
+.sh-cover { height: 180px; margin: 0 -24px; border-radius: 0 0 12px 12px; }
+[data-cover="sky"] { background: linear-gradient(120deg, #8ec5fc, #e0c3fc); }
+[data-cover="dusk"] { background: linear-gradient(120deg, #3b6fd8, #a855f7 60%, #f472b6); }
+[data-cover="meadow"] { background: linear-gradient(120deg, #a8e063, #56ab2f); }
+[data-cover="sand"] { background: linear-gradient(120deg, #f6d365, #fda085); }
+[data-cover="rose"] { background: linear-gradient(120deg, #ffdde1, #ee9ca7); }
+[data-cover="slate"] { background: linear-gradient(120deg, #485563, #29323c); }
+[data-cover="ocean"] { background: linear-gradient(120deg, #2193b0, #6dd5ed); }
+[data-cover="paper"] { background: repeating-linear-gradient(0deg, #f7f3e9 0 26px, #e9e2cf 26px 27px); }
+.sh-page { padding-top: 32px; }
+.sh-icon { font-size: 56px; line-height: 1; }
+.sh-cover:not([hidden]) + .sh-page .sh-icon { margin-top: -60px; }
+.sh-title { font: 700 2.2rem/1.2 var(--doc-font, var(--mini-font)); margin: 8px 0 2px; word-break: break-word; }
+.sh-body { margin-top: 20px; font-family: var(--doc-font, var(--mini-font)); }
+.sh-private { border-bottom: 1px dashed var(--mini-line); color: var(--mini-muted); }
+@media (max-width: 640px) { .sh-main { padding: 0 16px 60px; } .sh-cover { margin: 0 -16px; height: 120px; } .sh-title { font-size: 1.8rem; } }
+@media print { .mini-apps, .sh-head { display: none !important; } }

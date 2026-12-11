@@ -29,6 +29,8 @@ export const TYPES = {
 };
 
 export const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
+// A block colour is a text colour ('red') or a background ('red-bg').
+export const blockColor = (c) => (COLORS.includes(String(c || '').replace(/-bg$/, '')) ? c : null);
 
 const TAG_MAP = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', S: 's', STRIKE: 's', DEL: 's', CODE: 'code', MARK: 'mark', A: 'a', BR: 'br', SPAN: 'span' };
 
@@ -140,7 +142,7 @@ export function renderReadOnly(blocks, { fileUrl = () => '', lookup = null } = {
   for (const b of blocks) {
     if (hidden.has(b.id)) continue;
     const ind = Math.min(8, b.indent || 0);
-    const color = COLORS.includes(b.color) ? ` data-c="${b.color}"` : '';
+    const color = blockColor(b.color) ? ` data-c="${b.color}"` : '';
     const text = linkPages(cleanInline(b.text || ''), lookup) || '';
     const open = `<div class="rb rb-${esc(b.type)}" style="--indent:${ind}"${color}>`;
     switch (b.type) {
