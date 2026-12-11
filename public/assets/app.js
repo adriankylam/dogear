@@ -9,6 +9,9 @@ import { blocksToMd } from './md.js';
 import { STARTERS, starterBlocks } from './templates.js';
 import { importFiles, exportAll, exportPageMd } from './transfer.js';
 
+// Inside the iPhone or iPad app (it sets data-shell before the page loads).
+const IN_APP = document.documentElement.dataset.shell === 'ios';
+
 const app = $('#app');
 const side = $('#side');
 const main = $('#main');
@@ -105,7 +108,49 @@ function renderSide() {
     </ul>`;
   const wrap = $('.de-tree-wrap', side);
   if (wrap) wrap.scrollTop = scroll;
+  if (!IN_APP) loadDevices();
   markActive();
+}
+
+// ---------- Linked phones and tablets ----------
+async function loadDevices() {
+  const list = $('.de-devices', main);
+  if (!list) return;
+  try {
+    const { devices } = await api('GET', '/api/v1/devices');
+    list.innerHTML = devices.length ? devices.map((d) => `<li data-id="${esc(d.id)}"><span class="de-dev-name">${esc(d.name)}</span>
+      <span class="muted small">Linked ${esc(dateTime(d.created_at))} · ${d.last_used_at ? `last used ${esc(relTime(d.last_used_at))}` : 'not used yet'}</span>
+      <button type="button" class="btn small danger" data-act="unlink">Remove</button></li>`).join('') : '<li class="muted small">No devices linked yet.</li>';
+  } catch (err) { list.innerHTML = `<li class="muted small">${esc(err.message)}</li>`; }
+  list.onclick = async (e) => {
+    const b = e.target.closest('[data-act="unlink"]');
+    if (!b) return;
+    const li = b.closest('li');
+    if (!(await confirmDialog('Remove this device?', `${$('.de-dev-name', li).textContent} is signed out at once. Your notes stay in your account.`, { ok: 'Remove', danger: true }))) return;
+    try { await api('DELETE', `/api/v1/devices/${li.dataset.id}`); loadDevices(); } catch (err) { toast(err.message); }
+  };
+  $('[data-act="link-device"]', main).onclick = linkDevice;
+}
+
+async function linkDevice() {
+  const name = await promptDialog('Link a device', { label: 'Device name', value: 'iPhone', ok: 'Make a link code' });
+  if (!name) return;
+  let out;
+  try { out = await api('POST', '/api/v1/devices', { name }); } catch (err) { toast(err.message); return; }
+  const { default: qrcode } = await import('/assets/vendor/qrcode-generator.2.0.4.js');
+  const qr = qrcode(0, 'M');
+  qr.addData(out.pair);
+  qr.make();
+  const dlg = h(`<dialog class="de-dialog de-pair"><h2>Scan with the Dogear app</h2>
+    <p class="muted small">Open Dogear on ${esc(name)} and tap <b>Scan link code</b>. This code works once: it is shown only now.</p>
+    <div class="de-qr">${qr.createSvgTag({ cellSize: 5, margin: 4, scalable: true })}</div>
+    <details><summary class="small">Can't scan? Copy the code instead</summary><div class="de-share-link"><input readonly aria-label="Link code" value="${esc(out.pair)}"><button type="button" class="btn small" data-copy>Copy</button></div></details>
+    <div class="de-dialog-actions"><button type="button" class="btn primary" data-close>Done</button></div></dialog>`);
+  document.body.append(dlg);
+  dlg.querySelector('[data-copy]').onclick = async () => { await navigator.clipboard.writeText(out.pair); toast('Copied'); };
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  dlg.addEventListener('close', () => { dlg.remove(); loadDevices(); });
+  dlg.showModal();
 }
 
 function treeItem(p, depth, flat = false) {
@@ -679,6 +724,9 @@ function showSettings() {
         <div class="de-meter"><span>Text</span><meter min="0" max="100" low="70" high="90" value="${pct(t.bytes, lim.totalBytes)}"></meter><span>${mb(t.bytes)} of ${mb(lim.totalBytes)}</span></div>
         <div class="de-meter"><span>Files</span><meter min="0" max="100" low="70" high="90" value="${pct(t.file_bytes, lim.totalFileBytes)}"></meter><span>${mb(t.file_bytes)} of ${(lim.totalFileBytes / 1024 ** 3).toFixed(0)} GB · ${t.files} files</span></div>` : '<p class="muted">Connect to see storage.</p>'}
         <p class="muted small">Waiting to sync: ${store.pendingCount()} change(s). Last synced ${store.lastSync ? relTime(store.lastSync) : 'not yet'}.</p></section>
+      <section data-devices ${IN_APP ? 'hidden' : ''}><h2>iPhone and iPad</h2><p class="muted small">Link the Dogear app on a phone or tablet. Each device gets its own key, so removing one signs only that device out.</p>
+        <ul class="de-devices"></ul>
+        <button type="button" class="btn" data-act="link-device">${ICONS.plus} Link a device…</button></section>
       <section><h2>Keyboard</h2><p class="muted small">Press <kbd>?</kbd> anywhere for every shortcut. The essentials: <kbd>Ctrl</kbd>+<kbd>K</kbd> find, <kbd>Alt</kbd>+<kbd>N</kbd> new page, <kbd>/</kbd> in a block for the block menu, <kbd>[[</kbd> to link a page.</p></section>
     </div>`;
   $('[data-set="font"]', main).value = settings.font;
@@ -760,7 +808,7 @@ $('#scrim').addEventListener('click', closeSide);
 // ---------- Store events ----------
 store.addEventListener('tree', (e) => {
   renderSide();
-  if (!current) { if (location.hash === '#/trash') showTrash(); return; }
+  if (!current) { if (location.hash === '#/trash') showTrash(); else if (location.hash === '#/settings' && store.totals && !$('.de-meter', main)) showSettings(); return; }
   const p = store.get(current.id);
   if (!p) { if (store.lastSync) main.innerHTML = '<div class="de-empty-state"><h1>This page was deleted</h1><p><a class="btn" href="#/">Go home</a></p></div>'; return; }
   renderCrumbs(p);

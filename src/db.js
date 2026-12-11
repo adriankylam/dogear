@@ -76,6 +76,12 @@ export const MIGRATIONS = [
     `INSERT OR IGNORE INTO totals (id) VALUES (1)`,
     `INSERT OR IGNORE INTO meta (key, value) VALUES ('installed_at', CAST(strftime('%s', 'now') AS INTEGER) * 1000)`,
   ],
+  // 2: phone and tablet apps. Each device gets its own token; only its SHA-256 hash is kept.
+  [
+    `CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL, last_used_at INTEGER)`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once

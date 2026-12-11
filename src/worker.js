@@ -1,5 +1,6 @@
 // Dogear Worker: /api/* only (everything else is static files from public/).
 //   /api/public/*  shared pages, no sign-in (rate limited per visitor, cached a minute)
+//   /api/app/v1/*  the phone app: a per-device token (src/devices.js), then the same routes as /api/v1
 //   /api/v1/*      everything else: Access check, rate limit, write guard, then src/api.js
 // No cron, no queues: trash older than 30 days is emptied on the first page load each day.
 
@@ -7,6 +8,7 @@ import { error } from './lib/http.js';
 import { verifyAccess, signinReason, reasonCode } from './lib/access.js';
 import { ensureSchema } from './db.js';
 import { makeApi, publicApi } from './api.js';
+import { deviceFromRequest } from './devices.js';
 
 const api = makeApi();
 // What an Access service token (Kennel, the dashboard) may read.
@@ -63,6 +65,9 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
     return out;
   }
 
+  // Phone and tablet apps: Access is bypassed for /api/app/*, so the device token is the sign-in.
+  if (url.pathname.startsWith('/api/app/')) return handleApp(request, env, ctx, url, apiImpl);
+
   let who = await verifyAccess(request, env);
   if (!who && env.DEV_EMAIL && isLocal(url)) who = env.DEV_EMAIL; // wrangler dev only
   if (!who) {
@@ -86,6 +91,28 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
   const fail = await schemaOr500(env);
   if (fail) return fail;
   const res = await apiImpl(request, env, { ...ctx, who });
+  return res || error(404, 'not_found', 'Not found');
+}
+
+const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
+
+async function handleApp(request, env, ctx, url, apiImpl) {
+  const m = APP_PATH.exec(url.pathname);
+  if (!m || m[1].startsWith('/v1/devices')) return error(404, 'not_found', 'Not found');
+  const fail = await schemaOr500(env);
+  if (fail) return fail;
+  const device = await deviceFromRequest(request, env, ctx);
+  if (!device) return error(401, 'device_signin', 'This device is not linked (or was removed). Link it again from Settings on the web.');
+  if (env.API_LIMIT) {
+    const { success } = await env.API_LIMIT.limit({ key: `app:${device.id}` });
+    if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
+  }
+  const write = !['GET', 'HEAD'].includes(request.method);
+  const type = request.headers.get('content-type');
+  if (write && m[1] !== '/v1/files' && type && !/^application\/json\b/i.test(type)) return error(415, 'bad_type', 'Send JSON');
+  const inner = new URL(url);
+  inner.pathname = `/api${m[1]}`;
+  const res = await apiImpl(new Request(inner, request), env, { ...ctx, who: `device:${device.id}` });
   return res || error(404, 'not_found', 'Not found');
 }
 

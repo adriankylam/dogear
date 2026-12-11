@@ -1,6 +1,7 @@
 // Dogear's /api/v1 routes (private, behind Access) and /api/public (shared pages, no sign-in).
 import { router, json, error } from './lib/http.js';
 import { searchText, pageLinks, fileKeys, ID_RE } from './text.js';
+import { deviceRoutes } from './devices.js';
 
 export const LIMITS = {
   pages: 20000,                    // pages and database rows together
@@ -176,6 +177,7 @@ export async function housekeeping(env, t = now()) {
 
 export function makeApi() {
   return router({
+    ...deviceRoutes,
     // Page list, synced by "changed since": the page keeps a copy and asks only for changes.
     'GET /api/v1/tree': async (req, env, ctx, p, url) => {
       const db = env.DB;

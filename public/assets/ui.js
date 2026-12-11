@@ -141,8 +141,9 @@ export function menu(anchor, items, opts = {}) {
 export function confirmDialog(title, text, { ok = 'OK', danger = false } = {}) {
   return new Promise((resolve) => {
     const d = h(`<dialog class="de-dialog"><form method="dialog"><h2>${esc(title)}</h2><p>${esc(text)}</p>
-      <div class="de-dialog-actions"><button class="btn" value="no">Cancel</button><button class="btn primary${danger ? ' danger-fill' : ''}" value="yes">${esc(ok)}</button></div></form></dialog>`);
+      <div class="de-dialog-actions"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary${danger ? ' danger-fill' : ''}" value="yes">${esc(ok)}</button></div></form></dialog>`);
     document.body.append(d);
+    d.querySelector('[data-cancel]').onclick = () => d.close('no');
     d.addEventListener('close', () => { resolve(d.returnValue === 'yes'); d.remove(); });
     d.showModal();
     d.querySelector('button[value="yes"]').focus();
@@ -153,10 +154,11 @@ export function promptDialog(title, { value = '', placeholder = '', ok = 'Save',
   return new Promise((resolve) => {
     const d = h(`<dialog class="de-dialog"><form method="dialog"><h2>${esc(title)}</h2>
       <label class="field">${esc(label)}<input name="v" autocomplete="off" placeholder="${esc(placeholder)}"></label>
-      <div class="de-dialog-actions"><button class="btn" value="no" formnovalidate>Cancel</button><button class="btn primary" value="yes">${esc(ok)}</button></div></form></dialog>`);
+      <div class="de-dialog-actions"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary" value="yes">${esc(ok)}</button></div></form></dialog>`);
     const input = d.querySelector('input');
     input.value = value;
     document.body.append(d);
+    d.querySelector('[data-cancel]').onclick = () => d.close('no');
     d.addEventListener('close', () => { resolve(d.returnValue === 'yes' ? input.value : null); d.remove(); });
     d.showModal();
     input.select();
