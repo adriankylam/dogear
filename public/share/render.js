@@ -151,7 +151,7 @@ export function renderReadOnly(blocks, { fileUrl = () => '', lookup = null } = {
       case 'toggle': html.push(`${open}<span class="rb-mark">${b.collapsed ? '▸' : '▾'}</span><div>${text}</div></div>`); break;
       case 'quote': html.push(`${open}<blockquote>${text}</blockquote></div>`); break;
       case 'callout': html.push(`${open}<div class="rb-callout"><span>${esc(b.emoji || '💡')}</span><div>${text}</div></div></div>`); break;
-      case 'code': html.push(`${open}<pre><code>${esc(plain(b.text))}</code></pre></div>`); break;
+      case 'code': html.push(`${open}<pre><code>${esc(b.text || '')}</code></pre></div>`); break; // code text is kept as typed, not HTML
       case 'divider': html.push(`${open}<hr></div>`); break;
       case 'table': {
         const rows = Array.isArray(b.rows) ? b.rows : [];
