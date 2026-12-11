@@ -1,0 +1,10 @@
+{
+  "name": "dogear",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --no-warnings tests/*.test.js",
+    "dev": "npx --yes wrangler@4 dev",
+    "check": "node .github/mini-style-check.mjs && npx --yes wrangler@4 deploy --dry-run --outdir /tmp/dogear-dry"
+  }
+}
