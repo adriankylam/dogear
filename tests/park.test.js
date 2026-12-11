@@ -104,3 +104,22 @@ test('a file becomes a Bone link', async () => {
   const none = await api('POST', '/api/v1/files/nosuchfile1/bone', {});
   assert.equal(none.status, 404);
 });
+
+test('Kennel\'s cost guard pauses new uploads only, and Dogear carries on if Kennel is away', async () => {
+  const { resetGuardCache } = await import('../src/lib/guard.js');
+  resetGuardCache();
+  const until = new Date(Date.now() + 3600_000).toISOString();
+  const api = client(freshEnv({ GUARD: { flags: async () => ({ 'dogear:uploads': { until, reason: 'R2 writes at 85%', by: 'auto' } }) } }));
+  const page = await api('POST', '/api/v1/pages', { title: 'P' });
+  assert.equal(page.status, 201, 'writing still works');
+  const up = await api('POST', `/api/v1/files?page=${page.data.page.id}&name=a.png`, new Uint8Array([1]), { 'content-type': 'image/png' });
+  assert.equal(up.status, 503);
+  assert.equal(up.data.code, 'paused');
+  assert.ok(Number(up.headers.get('retry-after')) > 0);
+  resetGuardCache();
+  const away = client(freshEnv({ GUARD: { flags: async () => { throw new Error('no kennel'); } } }));
+  const p2 = await away('POST', '/api/v1/pages', { title: 'P' });
+  const ok = await away('POST', `/api/v1/files?page=${p2.data.page.id}&name=a.png`, new Uint8Array([1]), { 'content-type': 'image/png' });
+  assert.equal(ok.status, 201);
+  resetGuardCache();
+});

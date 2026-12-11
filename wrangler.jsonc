@@ -41,6 +41,10 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Reminders"] }],
   // Park (Yap pads, Leash import, Bone links) over RPC: Park's ParkDogear entrypoint.
   // Park must have that entrypoint deployed first (park PR "Add a Dogear entrypoint").
-  "services": [{ "binding": "PARK", "service": "park", "entrypoint": "ParkDogear" }],
+  // Kennel's cost guard (src/lib/guard.js): pauses new uploads near a free limit. Fails open.
+  "services": [
+    { "binding": "PARK", "service": "park", "entrypoint": "ParkDogear" },
+    { "binding": "GUARD", "service": "kennel", "entrypoint": "KennelGuard" }
+  ],
   "observability": { "enabled": true }
 }

@@ -27,6 +27,10 @@ iPhone app (`ios/`).
   "Import a Leash board" turns a Leash board into a database (Status = its lists, Board view);
   a file or picture's block menu › "Send as a Bone link" makes a 30-day Bone share link and
   copies it. Without the binding these say Park isn't connected.
+- **Kennel**: health check, Usage rows, weekly backup of the database and a mirror of the
+  pictures and files (Kennel's Backups tab), and its cost guard: near a free limit, new
+  uploads pause (503 `paused`) while writing and syncing carry on. Binding `GUARD` →
+  `kennel#KennelGuard`; Dogear works normally if Kennel can't be reached.
 - **iPhone app**: see [ios/README.md](ios/README.md).
 
 ## How it works
