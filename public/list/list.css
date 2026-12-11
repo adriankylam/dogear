@@ -1,0 +1,35 @@
+/* Shared list. Base colours and font come from the shared stylesheet (var(--mini-*)). */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--mini-bg); color: var(--mini-text); font: 17px/1.5 var(--mini-font); -webkit-text-size-adjust: 100%; }
+.muted { color: var(--mini-muted); }
+.small { font-size: .85rem; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ls-main { max-width: 640px; margin: 0 auto; padding: 8px 16px calc(80px + env(safe-area-inset-bottom)); }
+.ls-msg { margin: 16vh 0; text-align: center; }
+.ls-title { font-size: 1.8rem; line-height: 1.2; margin: 16px 0 14px; word-break: break-word; }
+.ls-add { display: flex; gap: 8px; position: sticky; top: 0; z-index: 2; padding: 8px 0; background: var(--mini-bg); }
+.ls-add input, .ls-add select { min-width: 0; font: 17px var(--mini-font); color: var(--mini-text); background: var(--mini-surface); border: 1px solid var(--mini-line); border-radius: 12px; padding: 12px 14px; }
+.ls-add input { flex: 1; }
+.ls-add select { max-width: 34%; font-size: 15px; padding: 12px 8px; }
+.ls-addbtn { flex: none; width: 50px; border: 0; border-radius: 12px; background: var(--mini-accent); color: #fff; font: 600 26px/1 var(--mini-font); cursor: pointer; }
+.ls-addbtn:hover { background: var(--mini-accent-hover); }
+.ls-bar { display: flex; justify-content: space-between; align-items: center; margin: 6px 2px; }
+.ls-hide { display: inline-flex; gap: 6px; align-items: center; color: var(--mini-muted); cursor: pointer; }
+.ls-hide input { width: 17px; height: 17px; accent-color: var(--mini-accent); }
+.ls-items { list-style: none; margin: 0; padding: 0; }
+.ls-item { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 2px 0 2px calc(var(--indent, 0) * 22px); border-bottom: 1px solid var(--mini-line); }
+.ls-item.pending { opacity: .6; }
+.ls-check { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; cursor: pointer; padding: 0; }
+.ls-check svg { width: 26px; height: 26px; padding: 3px; border: 2px solid var(--mini-muted); border-radius: 8px; color: transparent; stroke-width: 3; }
+.ls-check.on svg { background: var(--mini-accent); border-color: var(--mini-accent); color: #fff; }
+.ls-text { flex: 1; min-width: 0; padding: 10px 4px; cursor: text; word-break: break-word; border-radius: 6px; }
+.ls-item.done .ls-text { text-decoration: line-through; color: var(--mini-muted); }
+.ls-edit { flex: 1; min-width: 0; font: 17px var(--mini-font); color: var(--mini-text); background: var(--mini-surface); border: 1px solid var(--mini-accent); border-radius: 8px; padding: 9px 10px; }
+.ls-del { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--mini-muted); cursor: pointer; border-radius: 8px; opacity: .55; }
+.ls-del:hover, .ls-del:focus-visible { opacity: 1; color: #cf222e; }
+.ls-head { font-weight: 700; font-size: 1.05rem; padding: 18px 4px 6px; border-bottom: 1px solid var(--mini-line); }
+.ls-note { padding: 10px 4px; font-size: .95rem; }
+.ls-sep { height: 14px; }
+.ls-foot { margin-top: 22px; }
+@media (hover: hover) { .ls-del { opacity: 0; } .ls-item:hover .ls-del { opacity: .6; } }

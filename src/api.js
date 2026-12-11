@@ -2,6 +2,7 @@
 import { router, json, error } from './lib/http.js';
 import { searchText, pageLinks, fileKeys, ID_RE } from './text.js';
 import { deviceRoutes } from './devices.js';
+import { listRoutes } from './lists.js';
 
 export const LIMITS = {
   pages: 20000,                    // pages and database rows together
@@ -21,7 +22,7 @@ const SHARE_RE = /^[A-Za-z0-9_-]{20,40}$/;
 const FILE_RE = /^[A-Za-z0-9_-]{8,40}$/;
 const INLINE_TYPES = /^image\/(png|jpeg|gif|webp|avif)$/;
 const TREE_COLS = `id, parent_id, kind, title, icon, cover, pos, fav, template, props, schema,
-  share_key, trashed_at, trash_root, rev, created_at, updated_at`;
+  share_key, edit_key, trashed_at, trash_root, rev, created_at, updated_at`;
 
 const now = () => Date.now();
 
@@ -44,7 +45,7 @@ export function rowOut(r, { content = false } = {}) {
     id: r.id, parent_id: r.parent_id, kind: r.kind, title: r.title, icon: r.icon, cover: r.cover,
     pos: r.pos, fav: !!r.fav, template: !!r.template,
     props: parseJson(r.props, null), schema: parseJson(r.schema, null),
-    share_key: r.share_key || null,
+    share_key: r.share_key || null, edit_key: r.edit_key || null,
     trashed_at: r.trashed_at, trash_root: !!r.trash_root,
     rev: r.rev, created_at: r.created_at, updated_at: r.updated_at,
   };
@@ -222,7 +223,7 @@ export function makeApi() {
       const body = await readBody(req);
       const { fields: f, err, code } = cleanFields(body);
       if (err) return error(code === 'too_large' ? 413 : 400, code || 'bad_request', err);
-      const cur = await db.prepare(`SELECT id, parent_id, title, content, bytes, rev, share_key, props FROM pages WHERE id = ?`).bind(id).first();
+      const cur = await db.prepare(`SELECT id, parent_id, kind, title, content, bytes, rev, share_key, edit_key, props FROM pages WHERE id = ?`).bind(id).first();
       if (!cur) return error(404, 'not_found', 'That page was deleted');
       // Content edits carry the version they were made on. A newer version from another
       // device is not overwritten unless the page says so (force).
@@ -236,6 +237,10 @@ export function makeApi() {
         if (tot.bytes - cur.bytes + f.bytes > LIMITS.totalBytes) return error(507, 'full', 'Storage is full (400 MB of pages). Delete old pages or empty the trash.');
       }
       if ('share' in body) f.share_key = body.share ? (cur.share_key || randomKey(24)) : null;
+      if ('edit' in body) {
+        if (body.edit && cur.kind !== 'page') return bad('Only pages can be shared for editing');
+        f.edit_key = body.edit ? (cur.edit_key || randomKey(24)) : null;
+      }
       const t = now();
       const stmts = [];
       // Keep the version before this edit, at most one per 10 minutes, 50 per page.
@@ -248,7 +253,7 @@ export function makeApi() {
       }
       const sets = [];
       const vals = [];
-      for (const k of ['parent_id', 'kind', 'title', 'icon', 'cover', 'pos', 'fav', 'template', 'props', 'schema', 'content', 'bytes', 'share_key']) {
+      for (const k of ['parent_id', 'kind', 'title', 'icon', 'cover', 'pos', 'fav', 'template', 'props', 'schema', 'content', 'bytes', 'share_key', 'edit_key']) {
         if (k in f) { sets.push(`${k} = ?`); vals.push(f[k]); }
       }
       if ('content' in f || 'title' in f || 'props' in f) {
@@ -259,11 +264,11 @@ export function makeApi() {
       }
       sets.push('rev = rev + 1', 'updated_at = ?');
       vals.push(t);
-      stmts.push(db.prepare(`UPDATE pages SET ${sets.join(', ')} WHERE id = ? RETURNING rev, updated_at, share_key`).bind(...vals, id));
+      stmts.push(db.prepare(`UPDATE pages SET ${sets.join(', ')} WHERE id = ? RETURNING rev, updated_at, share_key, edit_key`).bind(...vals, id));
       if ('content' in f) stmts.push(...linkStatements(db, id, f._blocks));
       const out = await db.batch(stmts);
       const row = out.find((o) => o.results && o.results[0] && 'rev' in o.results[0]).results[0];
-      return json({ id, rev: row.rev, updated_at: row.updated_at, share_key: row.share_key || null });
+      return json({ id, rev: row.rev, updated_at: row.updated_at, share_key: row.share_key || null, edit_key: row.edit_key || null });
     },
 
     // Move a page and everything inside it to the trash (or back).
@@ -420,6 +425,7 @@ export async function serveFile(env, r, cache) {
 
 // Shared pages (no sign-in): one indexed row per request, cached at the edge for a minute.
 export const publicApi = router({
+  ...listRoutes,
   'GET /api/public/:key': async (req, env) => {
     const key = new URL(req.url).pathname.split('/')[3];
     if (!SHARE_RE.test(key)) return error(404, 'not_found', 'This page is not shared');

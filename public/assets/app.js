@@ -475,7 +475,7 @@ function renderHead(p) {
   const fav = $('[data-act="fav"]', main);
   if (fav) fav.setAttribute('aria-pressed', String(!!p.fav));
   const share = $('[data-act="share"]', main);
-  if (share) share.classList.toggle('on', !!p.share_key);
+  if (share) share.classList.toggle('on', !!(p.share_key || p.edit_key));
   document.title = `${p.icon ? `${p.icon} ` : ''}${titleOf(p)} · Dogear`;
 }
 
@@ -541,28 +541,44 @@ function setSaving(text) { const el = $('#saving'); if (el) el.textContent = tex
 
 // ---------- Share, history ----------
 function shareDialog(p, anchor) {
+  const isDb = p.kind === 'db';
   const el = h(`<div class="de-share"><h3>Share "${esc(titleOf(p))}"</h3>
-    <label class="de-switch"><input type="checkbox" ${p.share_key ? 'checked' : ''}><span>Anyone with the link can read this page</span></label>
-    <div class="de-share-link" ${p.share_key ? '' : 'hidden'}><input readonly aria-label="Public link"><button type="button" class="btn small" data-copy>Copy</button><a class="btn small" target="_blank" rel="noopener" data-view>View</a></div>
-    <p class="muted small">Only this page is shared, not the pages inside it. Pictures on it are shared too. Turning it off breaks the link at once (copies cached in browsers can last a minute).</p>
-    ${p.kind === 'db' ? '<p class="muted small">Databases can\'t be shared yet. Share a row instead.</p>' : ''}
+    <div data-mode="share">
+      <label class="de-switch"><input type="checkbox" ${p.share_key ? 'checked' : ''} ${isDb ? 'disabled' : ''}><span>Anyone with the link can <b>read</b> this page</span></label>
+      <div class="de-share-link" hidden><input readonly aria-label="Read-only link"><button type="button" class="btn small" data-copy>Copy</button><a class="btn small" target="_blank" rel="noopener" data-view>View</a></div>
+    </div>
+    <div data-mode="edit">
+      <label class="de-switch"><input type="checkbox" ${p.edit_key ? 'checked' : ''} ${isDb ? 'disabled' : ''}><span>Anyone with the link can <b>edit the list</b> (add, tick and remove to-do items)</span></label>
+      <div class="de-share-link" hidden><input readonly aria-label="List link"><button type="button" class="btn small" data-copy>Copy</button><a class="btn small" target="_blank" rel="noopener" data-view>Open</a></div>
+    </div>
+    <p class="muted small">Good for shopping lists: people open the list link on their phone with no sign-in. Only this page is shared, not the pages inside it. Turning a link off stops it at once.</p>
+    ${isDb ? '<p class="muted small">Databases can\'t be shared yet. Share a row instead.</p>' : ''}
     <hr><button type="button" class="btn small" data-yap>Copy to a Park Yap pad</button> <span class="muted small">to write it with others live</span></div>`);
-  const box = el.querySelector('input[type="checkbox"]');
-  const link = el.querySelector('.de-share-link');
+  const modes = { share: { key: 'share_key', path: '/share/#' }, edit: { key: 'edit_key', path: '/list/#' } };
   const fill = () => {
     const cur = store.get(p.id);
-    const url = cur.share_key ? `${location.origin}/share/#${cur.share_key}` : '';
-    link.hidden = !url;
-    link.querySelector('input').value = url;
-    link.querySelector('[data-view]').href = url || '#';
+    for (const [mode, m] of Object.entries(modes)) {
+      const box = el.querySelector(`[data-mode="${mode}"]`);
+      const url = cur[m.key] ? `${location.origin}${m.path}${cur[m.key]}` : '';
+      const link = box.querySelector('.de-share-link');
+      link.hidden = !url;
+      link.querySelector('input').value = url;
+      link.querySelector('[data-view]').href = url || '#';
+    }
   };
-  if (p.kind === 'db') box.disabled = true;
-  box.addEventListener('change', async () => {
+  el.addEventListener('change', async (e) => {
+    const wrap = e.target.closest('[data-mode]');
+    if (!wrap) return;
+    const box = e.target;
+    const mode = wrap.dataset.mode;
     box.disabled = true;
     try {
-      const out = await api('PATCH', `/api/v1/pages/${p.id}`, { share: box.checked });
+      // Send any unsaved edits first, so they aren't caught up in a change from a visitor.
+      if (current && current.editor) current.editor.flush();
+      await store.flush().catch(() => {});
+      const out = await api('PATCH', `/api/v1/pages/${p.id}`, { [mode]: box.checked });
       const cur = store.get(p.id);
-      cur.share_key = out.share_key; cur.rev = out.rev;
+      cur.share_key = out.share_key; cur.edit_key = out.edit_key; cur.rev = out.rev;
       const c = store.contents.get(p.id); if (c) c.rev = out.rev;
       store.saveTree();
       fill();
@@ -571,7 +587,8 @@ function shareDialog(p, anchor) {
     box.disabled = false;
   });
   el.addEventListener('click', async (e) => {
-    if (e.target.closest('[data-copy]')) navigator.clipboard.writeText(link.querySelector('input').value).then(() => toast('Link copied'));
+    const copy = e.target.closest('[data-copy]');
+    if (copy) navigator.clipboard.writeText(copy.parentElement.querySelector('input').value).then(() => toast('Link copied'));
     if (e.target.closest('[data-yap]')) copyToYap(p);
   });
   fill();

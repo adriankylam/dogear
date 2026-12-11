@@ -61,6 +61,14 @@ export const STARTERS = [
     ],
   },
   {
+    id: 'shopping', title: 'Shopping list', icon: '🛒', hint: 'Share it so others can add and tick items',
+    blocks: () => [
+      b('h2', 'Fruit and veg'), b('todo', 'Bananas'), b('todo', 'Tomatoes'),
+      b('h2', 'Fridge'), b('todo', 'Milk'), b('todo', 'Eggs'),
+      b('h2', 'Pantry'), b('todo', 'Bread'),
+    ],
+  },
+  {
     id: 'trip', title: 'Trip plan', icon: '✈️', hint: 'Bookings, days, packing',
     blocks: () => [
       b('h2', 'Bookings'),

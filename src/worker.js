@@ -45,13 +45,18 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
 
   // Shared pages: open to anyone with the link. GET only, one indexed row per request.
   if (url.pathname.startsWith('/api/public/')) {
-    if (request.method !== 'GET' && request.method !== 'HEAD') return error(405, 'method_not_allowed', 'Use GET', { headers: { allow: 'GET, HEAD' } });
+    const listEdit = request.method === 'POST' && /^\/api\/public\/list\/[A-Za-z0-9_-]+\/ops$/.test(url.pathname);
+    if (request.method !== 'GET' && request.method !== 'HEAD' && !listEdit) return error(405, 'method_not_allowed', 'Use GET', { headers: { allow: 'GET, HEAD' } });
+    if (listEdit && (!writeGuard(request, url) || !/^application\/json\b/i.test(request.headers.get('content-type') || ''))) {
+      return error(403, 'cross_site', 'Changes must come from the list page');
+    }
     if (env.PUBLIC_LIMIT) {
       const ip = request.headers.get('cf-connecting-ip') || 'unknown';
       const { success } = await env.PUBLIC_LIMIT.limit({ key: `pub:${ip}` });
       if (!success) return error(429, 'rate_limited', 'Too many requests. Try again in a minute.', { headers: { 'retry-after': '60' } });
     }
-    const cache = globalThis.caches && globalThis.caches.default;
+    // Lists change while people shop: never cached.
+    const cache = url.pathname.startsWith('/api/public/list/') ? null : globalThis.caches && globalThis.caches.default;
     const key = new Request(url.origin + url.pathname, { method: 'GET' });
     if (cache) { const hit = await cache.match(key); if (hit) return hit; }
     const fail = await schemaOr500(env);

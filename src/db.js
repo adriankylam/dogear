@@ -82,6 +82,11 @@ export const MIGRATIONS = [
       id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
       created_at INTEGER NOT NULL, last_used_at INTEGER)`,
   ],
+  // 3: lists other people can edit with a link (shopping lists): a second key, for editing.
+  [
+    `ALTER TABLE pages ADD COLUMN edit_key TEXT`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS pages_edit ON pages(edit_key) WHERE edit_key IS NOT NULL`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once
