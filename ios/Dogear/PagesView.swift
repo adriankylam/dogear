@@ -52,6 +52,11 @@ struct PagesView: View {
                         if hits.isEmpty { Text("No page titles match").foregroundStyle(.secondary) }
                     }
                 } else {
+                    Section("Tasks") {
+                        NavigationLink(value: "#/tasks/today") { Label("Today", systemImage: "calendar") }
+                        NavigationLink(value: "#/tasks/upcoming") { Label("Upcoming", systemImage: "calendar.badge.clock") }
+                        NavigationLink(value: "#/tasks/inbox") { Label("Inbox", systemImage: "tray") }
+                    }
                     let favs = visible.filter(\.isFavourite).sorted { $0.displayTitle < $1.displayTitle }
                     if !favs.isEmpty {
                         Section("Favourites") { ForEach(favs) { row($0) } }
@@ -89,7 +94,7 @@ struct PagesView: View {
                 }
             }
             .navigationDestination(for: String.self) { id in
-                EditorView(pageID: id.isEmpty ? nil : id)
+                EditorView(route: id.isEmpty ? nil : id)
                     .ignoresSafeArea(edges: .bottom)
                     .navigationBarTitleDisplayMode(.inline)
             }
@@ -107,8 +112,8 @@ struct PagesView: View {
             }
         }
         .task { await refresh() }
-        .onChange(of: session.openPageID) { _, id in
-            if let id { path = [id]; session.openPageID = nil }
+        .onChange(of: session.openRoute) { _, route in
+            if let route { path = [route]; session.openRoute = nil }
         }
     }
 

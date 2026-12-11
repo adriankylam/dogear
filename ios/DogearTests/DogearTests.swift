@@ -46,3 +46,21 @@ final class PageCacheTests: XCTestCase {
         XCTAssertEqual(APIClient.escape("a < b & <i>"), "a &lt; b &amp; &lt;i&gt;")
     }
 }
+
+final class ReminderTests: XCTestCase {
+    func testSchedulesOnlyOpenFutureReminders() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let ms = now.timeIntervalSince1970 * 1000
+        var s = Reminders.Stored(since: 0, tasks: [:])
+        s = Reminders.merge(s, TasksResponse(now: ms, full: true, tasks: [
+            TaskSummary(id: "a", title: "Later", due: nil, time: nil, done_at: nil, remind_at: ms + 7200_000),
+            TaskSummary(id: "b", title: "Soon", due: nil, time: nil, done_at: nil, remind_at: ms + 60_000),
+            TaskSummary(id: "c", title: "Done", due: nil, time: nil, done_at: ms, remind_at: ms + 60_000),
+            TaskSummary(id: "d", title: "Past", due: nil, time: nil, done_at: nil, remind_at: ms - 60_000),
+            TaskSummary(id: "e", title: "None", due: nil, time: nil, done_at: nil, remind_at: nil),
+        ], gone: []))
+        XCTAssertEqual(Reminders.upcoming(s, now: now).map(\.id), ["b", "a"])
+        s = Reminders.merge(s, TasksResponse(now: ms + 1, full: false, tasks: [], gone: ["b"]))
+        XCTAssertEqual(Reminders.upcoming(s, now: now).map(\.id), ["a"])
+    }
+}

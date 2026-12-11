@@ -34,6 +34,8 @@ targets:
     info:
       path: Dogear/Info.plist
       properties:
+        BGTaskSchedulerPermittedIdentifiers: [com.adrianlam.dogear.reminders]
+        UIBackgroundModes: [fetch]
         CFBundleURLTypes:
           - CFBundleURLName: com.adrianlam.dogear.pair
             CFBundleURLSchemes: [dogear]

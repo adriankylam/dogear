@@ -50,9 +50,9 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
     }
 
-    /// Shows a page in the editor.
-    func show(pageID: String) {
-        let hash = "#/p/\(pageID)"
+    /// Shows a page (by id) or a route such as "#/tasks/today" in the editor.
+    func show(route: String) {
+        let hash = route.hasPrefix("#") ? route : "#/p/\(route)"
         if webView.url == nil { webView.load(URLRequest(url: URL(string: hash, relativeTo: Self.origin)!)); return }
         webView.evaluateJavaScript("location.hash = \(Self.jsString(hash))")
     }
@@ -99,7 +99,7 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
 /// The editor screen: the shared web view, full screen.
 struct EditorView: UIViewRepresentable {
-    let pageID: String?
+    let route: String?
     @EnvironmentObject var session: Session
 
     func makeUIView(context: Context) -> UIView {
@@ -123,9 +123,9 @@ struct EditorView: UIViewRepresentable {
                 web.webView.bottomAnchor.constraint(equalTo: host.bottomAnchor),
             ])
         }
-        if let pageID, context.coordinator.shown != pageID {
-            context.coordinator.shown = pageID
-            web.show(pageID: pageID)
+        if let route, context.coordinator.shown != route {
+            context.coordinator.shown = route
+            web.show(route: route)
         }
     }
 
