@@ -1,0 +1,48 @@
+import XCTest
+@testable import Dogear
+
+final class PairLinkTests: XCTestCase {
+    let token = "dg1_" + String(repeating: "aB3", count: 13) + "x"
+
+    func testReadsALinkCode() throws {
+        let link = try XCTUnwrap(PairLink.parse("dogear://pair?server=https%3A%2F%2Fdogear.example.com&token=\(token)&name=Adrian%27s%20iPhone"))
+        XCTAssertEqual(link.server.absoluteString, "https://dogear.example.com")
+        XCTAssertEqual(link.token, token)
+        XCTAssertEqual(link.name, "Adrian's iPhone")
+    }
+
+    func testRefusesBadCodes() {
+        XCTAssertNil(PairLink.parse("https://dogear.example.com"))
+        XCTAssertNil(PairLink.parse("dogear://pair?server=http%3A%2F%2Fdogear.example.com&token=\(token)"), "plain http")
+        XCTAssertNil(PairLink.parse("dogear://pair?server=https%3A%2F%2Fdogear.example.com&token=short"))
+        XCTAssertNil(PairLink.parse("dogear://pair?server=https%3A%2F%2Fdogear.example.com%2Fevil&token=\(token)"), "a path")
+        XCTAssertNotNil(PairLink.parse("dogear://pair?server=http%3A%2F%2Flocalhost%3A8787&token=\(token)"), "localhost for testing")
+    }
+}
+
+final class PageCacheTests: XCTestCase {
+    func page(_ id: String, _ title: String, at: Double) -> PageSummary {
+        PageSummary(id: id, parent_id: nil, kind: "page", title: title, icon: nil, pos: "a", fav: 0, template: 0, trashed_at: nil, updated_at: at)
+    }
+
+    func testMergesChangesAndDeletions() {
+        var s = PageCache.Stored(since: 0, pages: [:])
+        s = PageCache.merge(s, TreeResponse(now: 10, full: true, pages: [page("a", "A", at: 1), page("b", "B", at: 2)], gone: []))
+        XCTAssertEqual(s.pages.count, 2)
+        s = PageCache.merge(s, TreeResponse(now: 20, full: false, pages: [page("a", "A2", at: 15)], gone: ["b"]))
+        XCTAssertEqual(s.since, 20)
+        XCTAssertEqual(s.pages["a"]?.title, "A2")
+        XCTAssertNil(s.pages["b"])
+    }
+
+    func testDecodesTheServerTree() throws {
+        let json = #"{"now":5,"full":true,"pages":[{"id":"x1","parent_id":null,"kind":"db","title":"","icon":null,"cover":null,"pos":"V","fav":1,"template":0,"props":{},"schema":{"props":[]},"share_key":null,"trashed_at":null,"trash_root":null,"rev":3,"created_at":1,"updated_at":4}],"gone":[],"totals":{},"limits":{}}"#
+        let r = try JSONDecoder().decode(TreeResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(r.pages.first?.displayTitle, "Untitled")
+        XCTAssertTrue(r.pages.first?.isFavourite == true)
+    }
+
+    func testEscapesTypedText() {
+        XCTAssertEqual(APIClient.escape("a < b & <i>"), "a &lt; b &amp; &lt;i&gt;")
+    }
+}

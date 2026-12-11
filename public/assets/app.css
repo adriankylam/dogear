@@ -488,4 +488,5 @@ kbd { font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 
 .de-qr svg { width: 100%; height: auto; display: block; stroke: none; }
 .de-pair details { text-align: left; margin-top: 8px; }
 html[data-shell="ios"] .mini-apps { display: none; }
-html[data-shell="ios"] .de-pagebar { padding-right: 12px; }
+html[data-shell="ios"] .de-pagebar { padding-right: 12px; padding-top: 0; height: 48px; }
+html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-shell="ios"] .de-scrim { display: none !important; }
