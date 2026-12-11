@@ -4,6 +4,7 @@ import { searchText, pageLinks, fileKeys, ID_RE } from './text.js';
 import { deviceRoutes } from './devices.js';
 import { listRoutes } from './lists.js';
 import { taskRoutes } from './tasks.js';
+import { pushRoutes } from './push.js';
 
 export const LIMITS = {
   pages: 20000,                    // pages and database rows together
@@ -181,6 +182,7 @@ export function makeApi() {
   return router({
     ...deviceRoutes,
     ...taskRoutes,
+    ...pushRoutes,
     // Page list, synced by "changed since": the page keeps a copy and asks only for changes.
     'GET /api/v1/tree': async (req, env, ctx, p, url) => {
       const db = env.DB;

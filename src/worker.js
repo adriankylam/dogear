@@ -121,6 +121,8 @@ async function handleApp(request, env, ctx, url, apiImpl) {
   return res || error(404, 'not_found', 'Not found');
 }
 
+export { Reminders } from './reminders.js';
+
 export default {
   fetch: (request, env, ctx) => handle(request, env, ctx),
 };

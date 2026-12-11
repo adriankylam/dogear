@@ -14,7 +14,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const REPEAT = /^every (\d{1,3} )?(day|week|month|year)s?$|^every weekday$|^every ((mon|tue|wed|thu|fri|sat|sun),?)+$/;
 const COLORS = new Set(['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
 
-const TASK_COLS = 'id, project_id, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, created_at, updated_at';
+const TASK_COLS = 'id, project_id, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, remind_at, created_at, updated_at';
 
 function taskOut(r) {
   let labels = [];
@@ -44,7 +44,10 @@ export function cleanTask(t, now) {
       title: String(t.title ?? '').slice(0, TASK_LIMITS.title), notes: String(t.notes ?? '').slice(0, TASK_LIMITS.notes),
       due: t.due || null, time: t.time || null, repeat: t.repeat || null, priority,
       labels: JSON.stringify(labels), pos: String(t.pos), done_at: t.done_at ? Math.min(Number(t.done_at) || now, now) : null,
-      page_id: t.page_id || null, created_at: Math.min(Number(t.created_at) || now, now), updated_at: now,
+      page_id: t.page_id || null,
+      // When to send a reminder (ms). Only for open tasks, and not years away.
+      remind_at: !t.done_at && Number.isFinite(Number(t.remind_at)) && t.remind_at && Math.abs(Number(t.remind_at) - now) < 5 * 365 * 86400e3 ? Math.round(Number(t.remind_at)) : null,
+      created_at: Math.min(Number(t.created_at) || now, now), updated_at: now,
     },
   };
 }
@@ -91,7 +94,7 @@ export const taskRoutes = {
   },
 
   // { tasks: [...], projects: [...], delete: [taskIds], deleteProjects: [projectIds] }
-  'POST /api/v1/tasks/batch': async (req, env) => {
+  'POST /api/v1/tasks/batch': async (req, env, ctx) => {
     const db = env.DB;
     let body;
     try { body = await req.json(); } catch { return error(400, 'bad_request', 'Send JSON'); }
@@ -146,6 +149,11 @@ export const taskRoutes = {
       stmts.push(db.prepare('INSERT INTO gone (id, at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at').bind(id, t));
     }
     if (stmts.length) await db.batch(stmts);
+    // Tell the reminder clock (a Durable Object) to look at its next alarm again.
+    if (env.REMINDERS && (rows.length || del.length || delProjects.length)) {
+      const kick = env.REMINDERS.get(env.REMINDERS.idFromName('main')).fetch('https://reminders/kick', { method: 'POST' }).catch((err) => console.error('reminders', err));
+      if (ctx && ctx.waitUntil) ctx.waitUntil(kick); else await kick;
+    }
     return json({ ok: true, at: t });
   },
 };

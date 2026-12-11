@@ -123,6 +123,56 @@ function showOfflineStatus() {
 }
 store.addEventListener('offline', showOfflineStatus);
 
+// ---------- Reminders (Web Push) ----------
+async function setupReminders() {
+  const sec = $('[data-reminders]', main);
+  if (!sec) return;
+  const status = $('[data-push-status]', sec);
+  const on = $('[data-act="push-on"]', sec);
+  const off = $('[data-act="push-off"]', sec);
+  const test = $('[data-act="push-test"]', sec);
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!supported) {
+    on.hidden = true;
+    status.textContent = /iPhone|iPad/.test(navigator.userAgent) && !standalone
+      ? 'On an iPhone: Share › Add to Home Screen, open Dogear from there, then turn reminders on.'
+      : 'This browser can\'t show reminders.';
+    return;
+  }
+  const reg = await navigator.serviceWorker.ready;
+  const show = async () => {
+    const sub = await reg.pushManager.getSubscription();
+    on.hidden = !!sub; off.hidden = !sub; test.hidden = !sub;
+    status.textContent = Notification.permission === 'denied' ? 'Notifications are blocked for Dogear in this browser\'s settings.'
+      : sub ? 'On for this device.' : 'Off for this device.';
+  };
+  on.onclick = async () => {
+    on.disabled = true;
+    try {
+      if ((await Notification.requestPermission()) !== 'granted') { await show(); return; }
+      const { key } = await api('GET', '/api/v1/push/key');
+      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((key.length + 3) % 4)), (c) => c.charCodeAt(0));
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+      const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Computer';
+      await api('POST', '/api/v1/push/subscribe', { subscription: sub.toJSON(), name });
+      toast('Reminders are on for this device');
+    } catch (err) { toast(`Couldn't turn reminders on: ${err.message}`); }
+    on.disabled = false;
+    show();
+  };
+  off.onclick = async () => {
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) { await api('POST', '/api/v1/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+    show();
+  };
+  test.onclick = async () => {
+    try { const r = await api('POST', '/api/v1/push/test'); toast(r.sent ? 'Sent. It should appear in a few seconds.' : 'No device got it. Turn reminders off and on again.'); }
+    catch (err) { toast(err.message); }
+  };
+  show();
+}
+
 // ---------- Linked phones and tablets ----------
 async function loadDevices() {
   const list = $('.de-devices', main);
@@ -758,6 +808,11 @@ function showSettings() {
         <div class="de-meter"><span>Text</span><meter min="0" max="100" low="70" high="90" value="${pct(t.bytes, lim.totalBytes)}"></meter><span>${mb(t.bytes)} of ${mb(lim.totalBytes)}</span></div>
         <div class="de-meter"><span>Files</span><meter min="0" max="100" low="70" high="90" value="${pct(t.file_bytes, lim.totalFileBytes)}"></meter><span>${mb(t.file_bytes)} of ${(lim.totalFileBytes / 1024 ** 3).toFixed(0)} GB · ${t.files} files</span></div>` : '<p class="muted">Connect to see storage.</p>'}
         <p class="muted small">Waiting to sync: ${store.pendingCount()} change(s). Last synced ${store.lastSync ? relTime(store.lastSync) : 'not yet'}.</p></section>
+      <section data-reminders ${IN_APP ? 'hidden' : ''}><h2>Reminders</h2><p class="muted small">Tasks with a time send a notification at that time to each device where reminders are on.</p>
+        <p class="small" data-push-status></p>
+        <button type="button" class="btn" data-act="push-on">Turn on reminders on this device</button>
+        <button type="button" class="btn" data-act="push-off" hidden>Turn off on this device</button>
+        <button type="button" class="btn ghost" data-act="push-test" hidden>Send a test</button></section>
       <section data-devices ${IN_APP ? 'hidden' : ''}><h2>iPhone and iPad</h2><p class="muted small">Link the Dogear app on a phone or tablet. Each device gets its own key, so removing one signs only that device out.</p>
         <ul class="de-devices"></ul>
         <button type="button" class="btn" data-act="link-device">${ICONS.plus} Link a device…</button></section>
@@ -797,7 +852,7 @@ function showSettings() {
     catch (err) { toast(`Export failed: ${err.message}`); }
     b.disabled = false;
   });
-  if (!IN_APP) loadDevices();
+  if (!IN_APP) { loadDevices(); setupReminders(); }
   markActive();
 }
 

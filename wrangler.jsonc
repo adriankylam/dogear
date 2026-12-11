@@ -33,5 +33,11 @@
     { "name": "API_LIMIT", "namespace_id": "4601", "simple": { "limit": 600, "period": 60 } },
     { "name": "PUBLIC_LIMIT", "namespace_id": "4602", "simple": { "limit": 60, "period": 60 } }
   ],
+  // Task reminders: one Durable Object holds an alarm for the next reminder (no cron needed).
+  // SQLite-backed, so it runs on Workers Free.
+  "durable_objects": {
+    "bindings": [{ "name": "REMINDERS", "class_name": "Reminders" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Reminders"] }],
   "observability": { "enabled": true }
 }

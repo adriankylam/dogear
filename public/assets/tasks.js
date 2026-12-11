@@ -108,6 +108,8 @@ class TaskStore extends EventTarget {
   // ----- Changes -----
   put(t, { restored = false } = {}) {
     t.updated_at = Date.now();
+    // A reminder at the task's time, in this device's time zone (sent by the server's reminder clock).
+    t.remind_at = t.due && t.time && !t.done_at ? new Date(`${t.due}T${t.time}:00`).getTime() : null;
     this.tasks.set(t.id, t);
     this.queue({ kind: 'task', id: t.id, restored });
     return t;

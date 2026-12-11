@@ -103,6 +103,14 @@ export const MIGRATIONS = [
     `CREATE TRIGGER IF NOT EXISTS tasks_ai AFTER INSERT ON tasks BEGIN UPDATE totals SET tasks = tasks + 1 WHERE id = 1; END`,
     `CREATE TRIGGER IF NOT EXISTS tasks_ad AFTER DELETE ON tasks BEGIN UPDATE totals SET tasks = tasks - 1 WHERE id = 1; END`,
   ],
+  // 5: task reminders (Web Push). remind_at is worked out on the device, in its own time zone.
+  [
+    `ALTER TABLE tasks ADD COLUMN remind_at INTEGER`,
+    `CREATE INDEX IF NOT EXISTS tasks_remind ON tasks(remind_at) WHERE remind_at IS NOT NULL AND done_at IS NULL`,
+    `CREATE TABLE IF NOT EXISTS push_subs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+      name TEXT, created_at INTEGER NOT NULL)`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once
