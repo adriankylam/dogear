@@ -1175,7 +1175,7 @@ function showHome() {
 let closeTasks = null;
 function showTasks(hash) {
   closeCurrent();
-  const m = /^\/tasks(?:\/(today|upcoming|inbox|p|l|f|filters|done|progress))?(?:\/(.+))?$/.exec(hash) || [];
+  const m = /^\/tasks(?:\/(today|upcoming|inbox|p|l|f|filters|done|progress|archived))?(?:\/(.+))?$/.exec(hash) || [];
   const view = m[1] || 'main';
   const param = m[2] ? decodeURIComponent(m[2]) : null;
   if (view === 'p' && param && !tasks.projects.get(param) && tasks.projects.size) { location.hash = '#/tasks/inbox'; return; }

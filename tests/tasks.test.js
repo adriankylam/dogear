@@ -198,3 +198,23 @@ test('saved filters, the finished-task log and goals', async () => {
   assert.equal(r.data.done.length, 0);
   assert.equal(r.data.filters.length, 0);
 });
+
+test('tasks can be given to someone only in shared spaces', async () => {
+  const env = freshEnv();
+  const api = client(env);
+  let r = await api('POST', '/api/v1/spaces', { id: 'family0001', name: 'Family' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  r = await api('POST', '/api/v1/tasks/batch', {
+    projects: [{ id: 'colfam0001', name: 'House', pos: 'V', space_id: 'family0001' }],
+    tasks: [task('task00001', { project_id: 'colfam0001', assignee: 'u_sam01' }), task('task00002', { assignee: 'u_sam01' }), task('task00003', { assignee: 'bad id!' })],
+  });
+  assert.equal(r.status, 400); // the bad id
+  r = await api('POST', '/api/v1/tasks/batch', {
+    projects: [{ id: 'colfam0001', name: 'House', pos: 'V', space_id: 'family0001' }],
+    tasks: [task('task00001', { project_id: 'colfam0001', assignee: 'u_sam01' }), task('task00002', { assignee: 'u_sam01' })],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', '/api/v1/tasks');
+  assert.equal(r.data.tasks.find((t) => t.id === 'task00001').assignee, 'u_sam01');
+  assert.equal(r.data.tasks.find((t) => t.id === 'task00002').assignee, null); // a private task
+});

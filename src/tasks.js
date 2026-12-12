@@ -96,6 +96,7 @@ export function cleanTask(t, now) {
     if (t[k] != null && !ID.test(String(t[k]))) return { err: `${k} is not valid` };
   }
   if (t.parent_id === t.id) return { err: 'A task cannot be inside itself' };
+  if (t.assignee != null && !/^[A-Za-z0-9_-]{1,30}$/.test(String(t.assignee))) return { err: 'assignee is not valid' };
   if (t.due != null && !DAY.test(String(t.due))) return { err: 'due must be YYYY-MM-DD' };
   if (t.time != null && !TIME.test(String(t.time))) return { err: 'time must be HH:MM' };
   if (t.time != null && t.due == null) return { err: 'A time needs a date' };
@@ -123,6 +124,7 @@ export function cleanTask(t, now) {
       labels: JSON.stringify(labels), pos: String(t.pos), done_at: t.done_at ? Math.min(Number(t.done_at) || now, now) : null,
       page_id: t.page_id || null,
       section_id: t.section_id || null,
+      assignee: t.assignee || null,
       path: t.project_id ? JSON.stringify([String(t.project_id)]) : null, // filled in properly by the route
       // When to send a reminder (ms). Only for open tasks, and not years away.
       // The next reminder to send (the reminder clock moves it on to the next of remind_times).
@@ -375,6 +377,8 @@ export const taskRoutes = {
       const target = (row.project_id && spaceOfProject.get(row.project_id)) || was || a.personal;
       if (!a.can(target, 'editor')) return readOnly();
       row.space_id = target;
+      // Only tasks in shared spaces can be given to someone.
+      if (row.assignee && a.spaces.find((x) => x.id === target)?.kind === 'personal') row.assignee = null;
       row.path = row.project_id ? JSON.stringify(pathOf(tree, row.project_id)) : null;
       rows.push(row);
       stmts.push(upsert(db, 'tasks', row, row.project_id ? ['space_id'] : []));

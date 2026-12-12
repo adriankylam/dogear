@@ -190,6 +190,33 @@ class TaskStore extends EventTarget {
   }
   unlog(id) { this.done.delete(id); this.queue({ kind: 'undone', id }); }
 
+  // ----- People (for giving tasks to someone in a shared space) -----
+  // The space a task is in (from the server, or its collection's for a task made here).
+  spaceOfTask(t) { return t.space_id || (t.project_id && this.projects.get(t.project_id)?.space_id) || store.personal; }
+  isShared(spaceId) { const sp = store.spaceInfo(spaceId); return !!sp && sp.kind !== 'personal'; }
+  // [{ id, name }] for a shared space, loaded once a few minutes (null until loaded).
+  people(spaceId) {
+    this.peopleCache = this.peopleCache || new Map();
+    const hit = this.peopleCache.get(spaceId);
+    if (!hit || Date.now() - hit.at > 300000) {
+      if (!hit || !hit.loading) {
+        this.peopleCache.set(spaceId, { ...(hit || {}), at: hit ? hit.at : 0, loading: true });
+        store.members(spaceId).then((d) => {
+          const list = [{ id: 'owner', name: 'Owner of this Dogear' }, ...(d.members || []).map((m) => ({ id: m.userId, name: m.name || m.email, email: m.email }))];
+          this.peopleCache.set(spaceId, { at: Date.now(), list });
+          this.emit();
+        }, () => this.peopleCache.set(spaceId, { at: Date.now(), list: hit ? hit.list : null }));
+      }
+    }
+    return hit ? hit.list || null : null;
+  }
+  personName(spaceId, userId) {
+    if (!userId) return '';
+    if (store.user && userId === store.user.id) return 'Me';
+    const p = (this.people(spaceId) || []).find((x) => x.id === userId);
+    return p ? p.name : 'Someone';
+  }
+
   // ----- Saved filters and goals -----
   filterList() { return [...this.filters.values()].sort(byPos); }
   putFilter(f) { f.updated_at = Date.now(); this.filters.set(f.id, f); this.queue({ kind: 'filter', id: f.id }); return f; }
@@ -345,6 +372,7 @@ export function taskNav() {
       <li class="tk-col" style="--depth:1"><a href="#/tasks/new-project" data-act="newproject" class="muted">${ICONS.plus}<span>New collection</span></a></li>
       ${tasks.filterList().filter((f) => f.fav).map((f) => `<li><a href="#/tasks/f/${esc(f.id)}" data-nav="tasks/f/${esc(f.id)}"><span class="tk-nav-icon">⧩</span><span>${esc(f.name)}</span></a></li>`).join('')}
       <li class="tk-nav-row"><a href="#/tasks/filters" data-nav="tasks/filters"><span class="tk-nav-icon">⧩</span><span>Filters</span></a><a href="#/tasks/done" data-nav="tasks/done"><span class="tk-nav-icon">✓</span><span>Done</span></a><a href="#/tasks/progress" data-nav="tasks/progress"><span class="tk-nav-icon">📈</span><span>Progress</span></a></li>
+      ${tasks.projectList(true).some((p) => p.archived) ? `<li><a href="#/tasks/archived" data-nav="tasks/archived" class="muted"><span class="tk-nav-icon">🗄️</span><span>Archived collections</span><small>${tasks.projectList(true).filter((p) => p.archived).length}</small></a></li>` : ''}
       ${labels.length ? labels.map(([l, n]) => `<li><a href="#/tasks/l/${encodeURIComponent(l)}" data-nav="tasks/l/${esc(encodeURIComponent(l))}" class="tk-label-nav"><span class="tk-nav-icon">@</span><span>${esc(l)}</span><small>${n}</small></a></li>`).join('') : ''}
     </ul></section>`;
 }
@@ -366,6 +394,7 @@ function titleFor(view, param) {
   if (view === 'filters') return { title: 'Filters', icon: '⧩' };
   if (view === 'f') { const f = tasks.filters.get(param); return { title: f ? f.name : 'Filter', icon: '⧩', filter: f }; }
   if (view === 'done') return { title: 'Done', icon: '✓' };
+  if (view === 'archived') return { title: 'Archived collections', icon: '🗄️' };
   if (view === 'progress') return { title: 'Progress', icon: '📈' };
   return { title: 'Tasks', icon: '' };
 }
@@ -394,6 +423,7 @@ function render() {
   document.title = `${info.title} · Dogear`;
   if (view === 'filters') { renderFilters(el); return; }
   if (view === 'done') { renderDone(el); return; }
+  if (view === 'archived') { renderArchived(el); return; }
   if (view === 'progress') { renderProgress(el); return; }
   const d = today();
   const sections = [];
@@ -419,6 +449,9 @@ function render() {
     if (later.length) sections.push({ title: 'Later', tasks: later });
   } else if (view === 'inbox' || view === 'p') {
     const base = here ? { project_id: here } : {};
+    // Who can be given tasks here (for +name in quick add and the "Given to" menu).
+    const hereSpace = here && tasks.projects.get(here)?.space_id;
+    if (hereSpace && tasks.isShared(hereSpace)) tasks.people(hereSpace);
     const own = tasks.list((t) => (t.project_id || null) === here && !t.parent_id && (showDone || !t.done_at));
     if (opts.group === 'section') {
       // Tasks outside any section first, then each section. Drag works when sorted by hand.
@@ -553,6 +586,7 @@ function chipsFor(parsed) {
   if (parsed.duration) out.push(`<span class="tk-chip">⏱ ${esc(durationLabel(parsed.duration))}</span>`);
   if (parsed.reminders) out.push(`<span class="tk-chip">🔔 ${esc(parsed.reminders.map(reminderLabel).join(', '))}</span>`);
   if (parsed.section) out.push(`<span class="tk-chip">/ ${esc(parsed.section)}</span>`);
+  if (parsed.person) out.push(`<span class="tk-chip">👤 ${esc(parsed.person)}</span>`);
   if (parsed.project) out.push(`<span class="tk-chip"># ${esc(typeof parsed.project === 'string' ? tasks.projects.get(parsed.project)?.name || '' : `${parsed.project.name} (new)`)}</span>`);
   for (const l of parsed.labels) out.push(`<span class="tk-chip">@${esc(l)}</span>`);
   if (parsed.priority < 4) out.push(`<span class="tk-chip p${parsed.priority}">P${parsed.priority}</span>`);
@@ -572,8 +606,17 @@ export function quickAdd(text, defaults = {}) {
     const hit = tasks.sectionsOf(project).find((x) => x.name.toLowerCase() === want || x.name.toLowerCase().replace(/\s+/g, '') === want.replace(/\s+/g, ''));
     section = (hit || tasks.addSection(project, parsed.section)).id;
   }
+  let assignee = defaults.assignee || null;
+  let title = parsed.title;
+  if (parsed.person) {
+    const sp = project ? tasks.projects.get(project)?.space_id : null;
+    const want = parsed.person.toLowerCase();
+    const hit = sp && tasks.isShared(sp) && (want === 'me' ? { id: store.user ? store.user.id : 'owner' } : (tasks.people(sp) || []).find((x) => x.name.toLowerCase().startsWith(want) || (x.email || '').toLowerCase().startsWith(want)));
+    if (hit) assignee = hit.id; else title = `${title} +${parsed.person}`; // not someone here: keep the words
+  }
   const t = tasks.add({
-    title: parsed.title,
+    title,
+    assignee,
     deadline: parsed.deadline || defaults.deadline || null,
     duration: parsed.duration || null,
     ...(parsed.reminders ? { reminders: parsed.reminders } : {}),
@@ -599,6 +642,7 @@ function rowHtml(t, { view, tree, depth = 0, drag = false } = {}) {
   if (t.duration && !t.time) meta.push(`<span title="Takes ${esc(durationLabel(t.duration))}">⏱ ${esc(durationLabel(t.duration))}</span>`);
   if (t.deadline) meta.push(`<span class="tk-deadline${t.deadline < d && !t.done_at ? ' overdue' : t.deadline === d ? ' today' : ''}" title="Deadline">⚑ ${esc(dueLabel(t.deadline, d))}</span>`);
   if (t.time && Array.isArray(t.reminders) && (t.reminders.length > 1 || t.reminders[0] > 0)) meta.push(`<span title="${esc(t.reminders.map(reminderLabel).join(', '))}">🔔${t.reminders.length > 1 ? ` ${t.reminders.length}` : ''}</span>`);
+  if (t.assignee) meta.push(`<span class="tk-who" title="Given to ${esc(tasks.personName(tasks.spaceOfTask(t), t.assignee))}">👤 ${esc(tasks.personName(tasks.spaceOfTask(t), t.assignee))}</span>`);
   const nComments = tasks.commentsOf(t.id).length;
   if (nComments) meta.push(`<span title="Comments">💬 ${nComments}</span>`);
   if (t.repeat) meta.push(`<span title="${esc(repeatLabel(t.repeat))}">🔁</span>`);
@@ -852,6 +896,9 @@ function projectMenu(anchor, id) {
       ...tasks.flatTree().filter(({ p: c }) => !tasks.pathOf(c.id).includes(id)).map(({ p: c, depth }) => ({ label: `${'\u2003'.repeat(depth)}${c.name}`, checked: p.parent_id === c.id, onClick: () => tasks.moveProject(id, c.id) }))] },
     { label: 'Rename…', icon: '✏️', onClick: async () => { const name = await promptDialog('Rename collection', { value: p.name }); if (name && name.trim()) tasks.putProject({ ...p, name: name.trim() }); } },
     { label: 'Colour', icon: '🎨', submenu: () => COLORS.map((c) => ({ label: c[0].toUpperCase() + c.slice(1), icon: `<span class="tk-dot" data-c="${c}"></span>`, checked: p.color === c, onClick: () => tasks.putProject({ ...p, color: c }) })) },
+    { label: 'Duplicate', icon: ICONS.copy, onClick: () => { const copy = duplicateCollection(id); if (copy) location.hash = `#/tasks/p/${copy}`; } },
+    { label: 'Export as CSV', icon: '⬇', onClick: () => downloadCsv(id) },
+    { label: 'Import from CSV…', icon: '⬆', onClick: () => pickCsv(id) },
     { label: p.archived ? 'Unarchive' : 'Archive', icon: '🗄️', onClick: () => { tasks.putProject({ ...p, archived: p.archived ? 0 : 1 }); if (!p.archived) location.hash = '#/tasks/inbox'; } },
     '-',
     { label: 'Delete collection…', icon: ICONS.trash, danger: true, onClick: async () => {
@@ -895,6 +942,7 @@ export function openTask(id, { focusSub = false } = {}) {
       <label>Priority<select class="tk-d-priority">${[1, 2, 3, 4].map((n) => `<option value="${n}">${PRIORITY[n]}</option>`).join('')}</select></label>
       <label>Collection<select class="tk-d-project"><option value="">📥 Inbox</option>${tasks.flatTree().map(({ p, depth }) => `<option value="${esc(p.id)}">${'\u00a0\u00a0\u00a0'.repeat(depth)}${esc(p.name)}</option>`).join('')}</select></label>
       <label>Labels<input class="tk-d-labels" placeholder="shops, work"></label>
+      <label class="tk-d-whowrap" hidden>Given to<select class="tk-d-who"></select></label>
       <label>Deadline<input type="date" class="tk-d-deadline"></label>
       <label>Takes<select class="tk-d-duration"><option value="">No set time</option>${DURATIONS.map((m) => `<option value="${m}">${durationLabel(m)}</option>`).join('')}</select></label>
     </div>
@@ -923,6 +971,17 @@ export function openTask(id, { focusSub = false } = {}) {
     q('.tk-d-priority').value = String(cur.priority);
     q('.tk-d-project').value = cur.project_id || '';
     q('.tk-d-deadline').value = cur.deadline || '';
+    const sp = tasks.spaceOfTask(cur);
+    const shared = tasks.isShared(sp);
+    q('.tk-d-whowrap').hidden = !shared;
+    if (shared) {
+      const people = tasks.people(sp) || [];
+      const me = store.user ? store.user.id : 'owner';
+      const opts = [{ id: '', name: 'Nobody' }, ...people.map((x) => ({ ...x, name: x.id === me ? `Me (${x.name})` : x.name }))];
+      if (cur.assignee && !opts.some((x) => x.id === cur.assignee)) opts.push({ id: cur.assignee, name: 'Someone' });
+      q('.tk-d-who').innerHTML = opts.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+      q('.tk-d-who').value = cur.assignee || '';
+    }
     const dur = q('.tk-d-duration');
     if (cur.duration && !dur.querySelector(`option[value="${cur.duration}"]`)) dur.append(h(`<option value="${cur.duration}">${esc(durationLabel(cur.duration))}</option>`));
     dur.value = cur.duration ? String(cur.duration) : '';
@@ -965,6 +1024,7 @@ export function openTask(id, { focusSub = false } = {}) {
     if (e.target.matches('.tk-d-repeat')) tasks.update(id, { repeat: e.target.value || null, due: cur.due || (e.target.value ? today() : null) });
     if (e.target.matches('.tk-d-priority')) tasks.update(id, { priority: Number(e.target.value) });
     if (e.target.matches('.tk-d-deadline')) tasks.update(id, { deadline: e.target.value || null });
+    if (e.target.matches('.tk-d-who')) tasks.update(id, { assignee: e.target.value || null });
     if (e.target.matches('.tk-d-duration')) tasks.update(id, { duration: e.target.value ? Number(e.target.value) : null });
     if (e.target.matches('.tk-d-project')) {
       const project_id = e.target.value || null;
@@ -1194,4 +1254,96 @@ function renderProgress(el) {
     const f = e.currentTarget;
     tasks.setGoals({ daily: Number(f.daily.value) || 0, weekly: Number(f.weekly.value) || 0, daysOff: [...f.querySelectorAll('[name=off]:checked')].map((x) => Number(x.value)), vacation: f.vacation.checked });
   });
+}
+
+// ---------- Archived collections ----------
+function renderArchived(el) {
+  const list = tasks.projectList(true).filter((p) => p.archived);
+  el.innerHTML = `<div class="de-panel tk-panel">
+    <header class="tk-head"><h1><span>🗄️</span> Archived collections</h1></header>
+    <ul class="tk-filters">${list.map((p) => `<li><a href="#/tasks/p/${esc(p.id)}"><span class="tk-dot" data-c="${esc(p.color || 'gray')}"></span><b>${esc(tasks.pathLabel(p.id))}</b></a>
+      <span class="muted small">${tasks.list((t) => t.project_id === p.id && !t.done_at).length} open</span>
+      <button type="button" class="btn ghost small" data-act="unarchive" data-id="${esc(p.id)}">Unarchive</button></li>`).join('') || '<li class="muted">Nothing archived.</li>'}</ul></div>`;
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-act="unarchive"]');
+    if (!b) return;
+    const p = tasks.projects.get(b.dataset.id);
+    if (p) { tasks.putProject({ ...p, archived: 0 }); toast(`${p.name} is back`); }
+  };
+}
+
+// ---------- Templates: duplicate a collection, or move it in and out as CSV ----------
+function collectionRows(id) {
+  const rows = [];
+  const walk = (list, indent) => {
+    for (const t of list) {
+      rows.push({ type: 'task', ...t, indent });
+      if (indent < 5) walk(tasks.subtasks(t.id).filter((k) => !k.done_at), indent + 1);
+    }
+  };
+  const known = new Set(tasks.sectionsOf(id).map((x) => x.id));
+  walk(tasks.list((t) => t.project_id === id && !t.parent_id && !t.done_at && (!t.section_id || !known.has(t.section_id))).sort(byPos), 1);
+  for (const sec of tasks.sectionsOf(id)) {
+    rows.push({ type: 'section', title: sec.name });
+    walk(tasks.list((t) => t.project_id === id && !t.parent_id && !t.done_at && t.section_id === sec.id).sort(byPos), 1);
+  }
+  return rows;
+}
+
+async function downloadCsv(id) {
+  const p = tasks.projects.get(id);
+  const { toCsv } = await import('./taskcsv.js');
+  const blob = new Blob([toCsv(collectionRows(id))], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(p ? p.name : 'collection').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'collection'}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// Adds rows (from CSV or a copy) to a collection: sections in order, subtasks under the task above.
+function addRows(id, rows) {
+  let section = null;
+  const stack = [];
+  let n = 0;
+  for (const r of rows) {
+    if (r.type === 'section') { section = tasks.addSection(id, r.title).id; stack.length = 0; continue; }
+    const parent = r.indent > 1 ? stack[Math.min(r.indent, stack.length + 1) - 2] : null;
+    const t = tasks.add({
+      title: r.title, notes: r.notes || '', priority: r.priority || 4, due: r.due || null, time: r.time || null, repeat: r.repeat || null,
+      deadline: r.deadline || null, duration: r.duration || null, labels: r.labels || [], project_id: id, section_id: section, parent_id: parent || null,
+      ...(Array.isArray(r.reminders) ? { reminders: r.reminders } : {}),
+    });
+    stack.length = Math.max(0, r.indent - 1);
+    stack[r.indent - 1] = t.id;
+    n++;
+  }
+  return n;
+}
+
+function pickCsv(id) {
+  const input = h('<input type="file" accept=".csv,text/csv" hidden>');
+  document.body.append(input);
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.remove();
+    if (!file) return;
+    try {
+      const { fromCsv } = await import('./taskcsv.js');
+      const n = addRows(id, fromCsv(await file.text()));
+      toast(`Added ${n} task${n === 1 ? '' : 's'} from ${file.name}`);
+    } catch (err) { toast(`Not imported: ${err.message}`, { ms: 8000 }); }
+  };
+  input.click();
+}
+
+// A copy of a collection with its sections and open tasks (dates and all), next to it.
+function duplicateCollection(id) {
+  const p = tasks.projects.get(id);
+  if (!p) return null;
+  const copy = tasks.addProject(`${p.name} (copy)`, p.parent_id || null);
+  tasks.putProject({ ...copy, color: p.color, view: p.view, ...(p.space_id ? { space_id: p.space_id } : {}) });
+  addRows(copy.id, collectionRows(id));
+  toast(`Made ${copy.name}`);
+  return copy.id;
 }
