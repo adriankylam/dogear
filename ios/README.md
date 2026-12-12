@@ -37,9 +37,25 @@ cd ios && xcodegen generate && open Dogear.xcodeproj
 To try it against your computer, run `node .github/serve.mjs` and link with a code made at
 http://localhost:8787/#/settings (localhost codes are allowed over http for testing).
 
-## TestFlight (once the Apple Developer account is ready)
+## TestFlight
 
-1. In App Store Connect, add an app with the bundle ID `com.adrianlam.dogear`.
-2. Make an App Store Connect API key (Users and Access › Integrations, role App Manager).
-3. Add repo secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (the key file's text).
-4. A signing and upload job gets added to the workflow then (automatic signing with the API key).
+`.github/workflows/ios.yml` job `testflight` signs and uploads every merge to `main` that
+touches `ios/` or `public/` (or a manual run from the Actions tab), once these are set up.
+Signing is Xcode's cloud-managed automatic signing through the API key, so no certificate or
+profile is kept anywhere. The build number is the workflow run number.
+
+1. **Bundle ID**: developer.apple.com › Certificates, Identifiers & Profiles › Identifiers › +
+   › App IDs › App: description `Dogear`, Explicit bundle ID `com.adrianlam.dogear`. No extra
+   capabilities are needed.
+2. **App record**: App Store Connect › Apps › + › New App: iOS, name `Dogear` (if taken, e.g.
+   `Dogear Notes`; the home screen still says Dogear), bundle ID `com.adrianlam.dogear`, SKU
+   `dogear`, User Access: Full.
+3. **API key**: App Store Connect › Users and Access › Integrations › App Store Connect API ›
+   Team Keys › +: name `GitHub Dogear`, access **Admin** (cloud signing needs it). Download the
+   `.p8` (only possible once) and note the **Key ID** and the **Issuer ID** above the list.
+4. **Team ID**: developer.apple.com › Account › Membership details.
+5. **Repo secrets** (github.com/adriankylam/dogear › Settings › Secrets and variables ›
+   Actions): `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8` = the whole
+   text of the .p8 file, BEGIN and END lines included. Secrets never reach pull request runs.
+6. **Testers**: App Store Connect › the app › TestFlight › Internal Testing › + group, add
+   yourself; install the TestFlight app on the iPhone.

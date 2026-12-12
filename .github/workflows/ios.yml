@@ -1,8 +1,7 @@
 name: iOS app
 
-# Builds the iPhone app and runs its tests on a simulator. The repo is public, so the macOS
-# runner minutes are free. No signing yet: TestFlight uploads come once the Apple Developer
-# account is ready (see ios/README.md).
+# Builds the iPhone app and runs its tests on a simulator, then (main only) signs it and sends
+# it to TestFlight. The repo is public, so the macOS runner minutes are free.
 on:
   push:
     branches: [main]
@@ -13,7 +12,8 @@ on:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: true
+  # Never stop a TestFlight upload part way; superseded PR runs can go.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -51,3 +51,68 @@ jobs:
           name: ios-test-results
           path: ios/build/tests.xcresult
           retention-days: 7
+
+  # Signs the app and sends it to TestFlight, after every merge to main (or by hand from the
+  # Actions tab). Runs only once the four App Store Connect secrets are set (ios/README.md).
+  # Signing is Xcode's automatic, cloud-managed signing with the API key: no certificate or
+  # profile files are kept anywhere. Each upload's build number is this workflow's run number.
+  testflight:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Check the secrets are set
+        id: ready
+        run: |
+          if [ -n "$APPLE_TEAM_ID" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::TestFlight skipped: add APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (see ios/README.md)."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ok == 'true'
+      - name: Pick the newest Xcode
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Make the project
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          brew install xcodegen
+          ios/scripts/bundle-web.sh
+          cd ios && xcodegen generate
+      - name: Archive, sign and upload to TestFlight
+        if: steps.ready.outputs.ok == 'true'
+        working-directory: ios
+        run: |
+          set -o pipefail
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild archive -project Dogear.xcodeproj -scheme Dogear -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Dogear.xcarchive "${AUTH[@]}" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" | tail -40
+          cat > build/ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/Dogear.xcarchive -exportOptionsPlist build/ExportOptions.plist \
+            -exportPath build/export "${AUTH[@]}" | tail -40
+          rm -f "$KEY"
+          echo "::notice::Build ${{ github.run_number }} sent to TestFlight. It shows in TestFlight on your iPhone once Apple has processed it (usually 5-15 minutes)."
