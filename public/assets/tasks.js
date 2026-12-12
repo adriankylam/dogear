@@ -526,13 +526,22 @@ function viewOpts(key) {
   return { sort: SORTS[o.sort] ? o.sort : 'manual', group: GROUPS[o.group] ? o.group : 'section' };
 }
 function setViewOpts(key, o) { try { localStorage.setItem(`dogear:tk-view:${key}`, JSON.stringify(o)); } catch { /* private mode */ } }
+// On a phone (and in the iPhone app) collections open as a list. The board picked for a
+// collection on a big screen syncs everywhere, so phones keep their own choice instead.
+const PHONE = () => { try { return matchMedia('(max-width: 640px)').matches; } catch { return false; } };
 function boardShown(projectId) {
-  if (projectId) return tasks.projects.get(projectId)?.view === 'board';
-  try { return localStorage.getItem('dogear:tk-board:inbox') === '1'; } catch { return false; }
+  try {
+    if (PHONE()) return localStorage.getItem(`dogear:tk-board-phone:${projectId || 'inbox'}`) === '1';
+    if (projectId) return tasks.projects.get(projectId)?.view === 'board';
+    return localStorage.getItem('dogear:tk-board:inbox') === '1';
+  } catch { return false; }
 }
 function setBoard(projectId, on) {
-  if (projectId) { const p = tasks.projects.get(projectId); if (p) tasks.putProject({ ...p, view: on ? 'board' : 'list' }); return; }
-  try { localStorage.setItem('dogear:tk-board:inbox', on ? '1' : '0'); } catch { /* private mode */ }
+  try {
+    if (PHONE()) { localStorage.setItem(`dogear:tk-board-phone:${projectId || 'inbox'}`, on ? '1' : '0'); return; }
+    if (projectId) { const p = tasks.projects.get(projectId); if (p && (p.view === 'board') !== on) tasks.putProject({ ...p, view: on ? 'board' : 'list' }); return; }
+    localStorage.setItem('dogear:tk-board:inbox', on ? '1' : '0');
+  } catch { /* private mode */ }
 }
 
 export function sortTasks(list, sort) {
