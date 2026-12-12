@@ -116,7 +116,7 @@ export const spaceRoutes = {
   },
 
   // { email, name?, role } -> invites the person to this space through Collar. They see it
-  // the next time they open Dogear (Access must let their email sign in too).
+  // the next time they open Dogear.
   'POST /api/v1/spaces/:id/members': async (req, env, ctx, { id }) => {
     const a = await access(env, ctx);
     const fail = manageCheck(env, a, id);

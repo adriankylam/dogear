@@ -174,7 +174,7 @@ async function peopleDialog(sp) {
       <div class="de-people-row"><label class="field">Email<input name="email" type="email" autocomplete="off" placeholder="name@example.com"></label>
       <label class="field">Name (optional)<input name="name" autocomplete="off"></label>
       <label class="field">Access${roleSelect('role', 'editor')}</label></div>
-      <p class="muted small">They sign in with that email, so it must also be allowed to sign in to Dogear (Cloudflare Access). Each person keeps their own private pages; only this space is shared.</p>
+      <p class="muted small">They sign in to Dogear with that email. Each person keeps their own private pages; only this space is shared.</p>
       <p><button type="button" class="btn primary" data-invite>Invite</button></p>
     </div>
     <div class="de-dialog-actions"><button class="btn" value="done">Done</button></div></form></dialog>`);
