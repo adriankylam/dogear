@@ -230,8 +230,14 @@ export async function completeTask(env, id, { tz = HOME_TZ, origin = null, now =
     const times = mins.map((m) => r.remind_at - m * 60000).sort((x, y) => x - y);
     if (times.length) { r.remind_times = JSON.stringify(times); r.remind_at = times.find((x) => x > now) ?? times[times.length - 1]; }
   }
-  await db.prepare('UPDATE tasks SET due = ?, done_at = ?, remind_at = ?, remind_times = ?, updated_at = ? WHERE id = ?')
-    .bind(r.due, r.done_at, r.remind_at, r.remind_times, now, id).run();
+  const stmts = [db.prepare('UPDATE tasks SET due = ?, done_at = ?, remind_at = ?, remind_times = ?, updated_at = ? WHERE id = ?')
+    .bind(r.due, r.done_at, r.remind_at, r.remind_times, now, id)];
+  // Finished (or a repeating one moved on): it counts in the history and progress.
+  if (!reopen) {
+    stmts.push(db.prepare('INSERT INTO task_done (id, task_id, user_id, space_id, title, project_id, at, logged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(newId(), id, M.a.user.id, r.space_id, String(r.title || '').slice(0, 300), r.project_id || null, now, now));
+  }
+  await db.batch(stmts);
   await kick(env, ctx);
   return { task: out(r, await projectMap(db, env, ctx), origin) };
 }

@@ -171,3 +171,50 @@ test('deadlines, durations, several reminders and comments', async () => {
   r = await api('GET', '/api/v1/tasks');
   assert.equal(r.data.comments.length, 0);
 });
+
+test('saved filters, the finished-task log and goals', async () => {
+  const env = freshEnv();
+  const api = client(env);
+  let r = await api('GET', '/api/v1/tasks');
+  const since = r.data.now;
+  await new Promise((res) => setTimeout(res, 5));
+  r = await api('POST', '/api/v1/tasks/batch', {
+    tasks: [task('task00001')],
+    filters: [{ id: 'filt00001', name: 'Hot', query: 'p1 | overdue', pos: 'V', fav: 1 }],
+    // Logged offline two days ago, sent now: still reaches other devices.
+    done: [{ id: 'done00001', task_id: 'task00001', title: 'Task task00001', at: Date.now() - 2 * 86400e3 }],
+    prefs: { daily: 3, weekly: 15, daysOff: [0, 6, 9], vacation: 0 },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', `/api/v1/tasks?since=${since}`);
+  assert.equal(r.data.filters[0].query, 'p1 | overdue');
+  assert.equal(r.data.done.length, 1);
+  assert.deepEqual(r.data.prefs, { daily: 3, weekly: 15, daysOff: [0, 6], vacation: false });
+  r = await api('POST', '/api/v1/tasks/batch', { filters: [{ id: 'filt00002', name: '', query: 'x', pos: 'V' }] });
+  assert.equal(r.status, 400);
+  // Undo takes the entry out again; deleting a filter removes it.
+  r = await api('POST', '/api/v1/tasks/batch', { undone: ['done00001'], deleteFilters: ['filt00001'] });
+  r = await api('GET', '/api/v1/tasks');
+  assert.equal(r.data.done.length, 0);
+  assert.equal(r.data.filters.length, 0);
+});
+
+test('tasks can be given to someone only in shared spaces', async () => {
+  const env = freshEnv();
+  const api = client(env);
+  let r = await api('POST', '/api/v1/spaces', { id: 'family0001', name: 'Family' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  r = await api('POST', '/api/v1/tasks/batch', {
+    projects: [{ id: 'colfam0001', name: 'House', pos: 'V', space_id: 'family0001' }],
+    tasks: [task('task00001', { project_id: 'colfam0001', assignee: 'u_sam01' }), task('task00002', { assignee: 'u_sam01' }), task('task00003', { assignee: 'bad id!' })],
+  });
+  assert.equal(r.status, 400); // the bad id
+  r = await api('POST', '/api/v1/tasks/batch', {
+    projects: [{ id: 'colfam0001', name: 'House', pos: 'V', space_id: 'family0001' }],
+    tasks: [task('task00001', { project_id: 'colfam0001', assignee: 'u_sam01' }), task('task00002', { assignee: 'u_sam01' })],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', '/api/v1/tasks');
+  assert.equal(r.data.tasks.find((t) => t.id === 'task00001').assignee, 'u_sam01');
+  assert.equal(r.data.tasks.find((t) => t.id === 'task00002').assignee, null); // a private task
+});

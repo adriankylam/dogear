@@ -75,7 +75,7 @@ export function nextDue(due, repeat, now = today()) {
 }
 
 // A date from a phrase, or null.
-function readDate(text, now) {
+export function readDate(text, now) {
   const t = text.toLowerCase();
   if (/^(today|tod|tonight)$/.test(t)) return now;
   if (/^(tomorrow|tmr|tmrw|tom)$/.test(t)) return addDays(now, 1);
@@ -142,7 +142,7 @@ const REPEAT_RE = new RegExp(`\\bevery (other )?((?:\\d{1,3} )?(?:day|week|month
 
 export function parseQuick(input, { projects = [], now = today() } = {}) {
   let text = ` ${input} `;
-  const out = { title: '', due: null, time: null, repeat: null, priority: 4, labels: [], project: null, found: [], deadline: null, duration: null, reminders: null, section: null };
+  const out = { title: '', due: null, time: null, repeat: null, priority: 4, labels: [], project: null, found: [], deadline: null, duration: null, reminders: null, section: null, person: null };
   const take = (re, fn) => {
     const m = re.exec(text);
     if (!m) return false;
@@ -166,6 +166,8 @@ export function parseQuick(input, { projects = [], now = today() } = {}) {
     out.reminders = [...new Set([...(out.reminders || []), n])].sort((a, b) => a - b);
   }));
   take(/\s\/([\p{L}\p{N}_-]+)(?=\s)/u, (m) => { out.section = m[1].replace(/_/g, ' '); });
+  // +Sam = give it to Sam (in a shared space).
+  take(/\s\+([\p{L}\p{N}._-]+)(?=\s)/u, (m) => { out.person = m[1]; });
   while (take(/\s@([\p{L}\p{N}_-]+)(?=\s)/u, (m) => { out.labels.push(m[1]); }));
   take(/\s#([\p{L}\p{N}_-]+)(?=\s)/u, (m) => {
     const want = m[1].replace(/_/g, ' ').toLowerCase();
