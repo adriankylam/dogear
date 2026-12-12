@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 export async function shoppingDialog(p, { reload, beforeChange }) {
   const d = h(`<dialog class="de-dialog de-shop"><h2>Shopping tools</h2>
     <section data-part="view"></section>
-    <section><h3>Mealie</h3><div data-part="mealie"><p class="muted small">Checking Mealie…</p></div></section>
+    <section data-part="mealiebox" hidden><h3>Mealie</h3><div data-part="mealie"></div></section>
     <section data-part="recipes" hidden><h3>Add from Mealie</h3>
       <div class="de-shop-row"><input type="search" placeholder="Search recipes" aria-label="Search recipes" data-q><button type="button" class="btn small" data-plan>This week's meal plan</button></div>
       <ul class="de-shop-list" data-results></ul></section>
@@ -57,10 +57,10 @@ export async function shoppingDialog(p, { reload, beforeChange }) {
   let lists = [];
   const drawMealie = () => {
     const box = part('mealie');
-    if (!settings.mealieReady) {
-      box.innerHTML = `<p class="muted small">Not connected yet. Add the secrets MEALIE_URL and MEALIE_TOKEN to the dogear Worker in Cloudflare (Mealie: Profile, API Tokens). If Mealie is behind Cloudflare Access, also MEALIE_ACCESS_ID and MEALIE_ACCESS_SECRET.</p>`;
-      return;
-    }
+    // Mealie parts only show once the dogear Worker has MEALIE_URL and MEALIE_TOKEN
+    // (optional MEALIE_ACCESS_ID + MEALIE_ACCESS_SECRET if Mealie is behind Cloudflare Access).
+    if (!settings.mealieReady) return;
+    part('mealiebox').hidden = false;
     part('recipes').hidden = false;
     box.innerHTML = `<div class="de-shop-row"><label class="small">Sync this list with <select data-list><option value="">Nothing (no sync)</option>${lists.map((l) => `<option value="${esc(l.id)}"${l.id === settings.mealie ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       ${settings.mealie ? '<button type="button" class="btn small" data-sync>Sync now</button>' : ''}</div>
@@ -71,6 +71,7 @@ export async function shoppingDialog(p, { reload, beforeChange }) {
     if (settings.mealieReady) lists = (await api('GET', '/api/v1/mealie')).lists;
     drawMealie();
   } catch (err) {
+    if (settings && settings.mealieReady) part('mealiebox').hidden = false;
     part('mealie').innerHTML = `<p class="muted small">${esc(err.status ? err.message : 'Mealie needs a connection')}</p>`;
     if (settings && settings.mealieReady) part('recipes').hidden = false;
   }
