@@ -6,6 +6,8 @@
 import { api, newId, posBetween, kvGet, kvSet, store } from './store.js';
 import { $, h, ICONS, toast, menu, confirmDialog, promptDialog } from './ui.js';
 import { esc } from '/share/render.js';
+import { filterLists, FilterError } from './taskfilter.js';
+import { progressStats, dayOf } from './taskstats.js';
 import { parseQuick, nextDue, dueLabel, timeLabel, repeatLabel, today, addDays, parseDay } from './quickadd.js';
 
 const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
@@ -20,6 +22,9 @@ class TaskStore extends EventTarget {
     this.projects = new Map();
     this.sections = new Map();
     this.comments = new Map();
+    this.filters = new Map();
+    this.done = new Map(); // finished-task log (for history and progress)
+    this.prefs = null;
     this.since = 0;
     this.outbox = [];
     this.ready = this.load();
@@ -37,6 +42,9 @@ class TaskStore extends EventTarget {
       for (const p of saved.projects || []) this.projects.set(p.id, p);
       for (const x of saved.sections || []) this.sections.set(x.id, x);
       for (const x of saved.comments || []) this.comments.set(x.id, x);
+      for (const x of saved.filters || []) this.filters.set(x.id, x);
+      for (const x of saved.done || []) this.done.set(x.id, x);
+      this.prefs = saved.prefs || null;
     }
     this.outbox = (await kvGet('tasks:outbox')) || [];
     this.emit();
@@ -48,7 +56,7 @@ class TaskStore extends EventTarget {
 
   save() {
     clearTimeout(this.saveT);
-    this.saveT = setTimeout(() => kvSet('tasks:list', { since: this.since, tasks: [...this.tasks.values()], projects: [...this.projects.values()], sections: [...this.sections.values()], comments: [...this.comments.values()] }), 200);
+    this.saveT = setTimeout(() => kvSet('tasks:list', { since: this.since, tasks: [...this.tasks.values()], projects: [...this.projects.values()], sections: [...this.sections.values()], comments: [...this.comments.values()], filters: [...this.filters.values()], done: [...this.done.values()], prefs: this.prefs }), 200);
   }
 
   async sync() {
@@ -56,14 +64,17 @@ class TaskStore extends EventTarget {
     this.syncing = true;
     try {
       const r = await api('GET', `/api/v1/tasks?since=${this.since}`);
-      if (r.full) { this.tasks.clear(); this.projects.clear(); this.sections.clear(); this.comments.clear(); }
+      if (r.full) { this.tasks.clear(); this.projects.clear(); this.sections.clear(); this.comments.clear(); this.filters.clear(); this.done.clear(); }
       // Local changes still waiting to be sent win over what the server had.
       const waiting = new Set(this.outbox.map((o) => o.id));
       for (const t of r.tasks) if (!waiting.has(t.id)) this.tasks.set(t.id, t);
       for (const p of r.projects) if (!waiting.has(p.id)) this.projects.set(p.id, p);
       for (const x of r.sections || []) if (!waiting.has(x.id)) this.sections.set(x.id, x);
       for (const x of r.comments || []) if (!waiting.has(x.id)) this.comments.set(x.id, x);
-      for (const id of r.gone) { this.tasks.delete(id); this.projects.delete(id); this.sections.delete(id); this.comments.delete(id); }
+      for (const x of r.filters || []) if (!waiting.has(x.id)) this.filters.set(x.id, x);
+      for (const x of r.done || []) if (!waiting.has(x.id)) this.done.set(x.id, x);
+      if (r.prefs && !waiting.has('prefs')) this.prefs = r.prefs;
+      for (const id of r.gone) { this.tasks.delete(id); this.projects.delete(id); this.sections.delete(id); this.comments.delete(id); this.filters.delete(id); this.done.delete(id); }
       this.since = r.now;
       this.save();
       this.emit();
@@ -86,7 +97,7 @@ class TaskStore extends EventTarget {
     if (this.flushing || !this.outbox.length || !navigator.onLine) return;
     this.flushing = true;
     const batch = this.outbox.slice(0, 200);
-    const body = { tasks: [], projects: [], sections: [], comments: [], delete: [], deleteProjects: [], deleteSections: [], deleteComments: [] };
+    const body = { tasks: [], projects: [], sections: [], comments: [], filters: [], done: [], delete: [], deleteProjects: [], deleteSections: [], deleteComments: [], deleteFilters: [], undone: [] };
     for (const o of batch) {
       if (o.kind === 'task') { const t = this.tasks.get(o.id); if (t) body.tasks.push({ ...t, _restored: o.restored || undefined }); }
       if (o.kind === 'project') { const p = this.projects.get(o.id); if (p) body.projects.push(p); }
@@ -96,6 +107,11 @@ class TaskStore extends EventTarget {
       if (o.kind === 'deleteSection') body.deleteSections.push(o.id);
       if (o.kind === 'comment') { const x = this.comments.get(o.id); if (x) body.comments.push(x); }
       if (o.kind === 'deleteComment') body.deleteComments.push(o.id);
+      if (o.kind === 'filter') { const x = this.filters.get(o.id); if (x) body.filters.push(x); }
+      if (o.kind === 'deleteFilter') body.deleteFilters.push(o.id);
+      if (o.kind === 'done') { const x = this.done.get(o.id); if (x) body.done.push(x); }
+      if (o.kind === 'undone') body.undone.push(o.id);
+      if (o.kind === 'prefs') body.prefs = this.prefs;
     }
     try {
       await api('POST', '/api/v1/tasks/batch', body);
@@ -151,18 +167,36 @@ class TaskStore extends EventTarget {
     return this.put({ ...t, ...fields });
   }
 
-  // Ticking a repeating task moves it to its next date instead.
+  // Ticking a repeating task moves it to its next date instead. Either way it goes in the log of
+  // finished tasks (Undo takes it out again).
   complete(id, done = true) {
     const t = this.tasks.get(id);
     if (!t) return null;
+    const log = done ? this.logDone(t) : null;
     if (done && t.repeat && t.due) {
       const next = nextDue(t.due, t.repeat);
       this.update(id, { due: next });
-      return { moved: next, before: t };
+      return { moved: next, before: t, log };
     }
     this.update(id, { done_at: done ? Date.now() : null });
-    return { before: t };
+    if (!done) { const last = [...this.done.values()].filter((x) => x.task_id === id).sort((a, b) => b.at - a.at)[0]; if (last) this.unlog(last.id); }
+    return { before: t, log };
   }
+  logDone(t) {
+    const x = { id: newId(), task_id: t.id, title: t.title, project_id: t.project_id || null, at: Date.now() };
+    this.done.set(x.id, x);
+    this.queue({ kind: 'done', id: x.id });
+    return x.id;
+  }
+  unlog(id) { this.done.delete(id); this.queue({ kind: 'undone', id }); }
+
+  // ----- Saved filters and goals -----
+  filterList() { return [...this.filters.values()].sort(byPos); }
+  putFilter(f) { f.updated_at = Date.now(); this.filters.set(f.id, f); this.queue({ kind: 'filter', id: f.id }); return f; }
+  addFilter(name, query) { const last = this.filterList().pop(); return this.putFilter({ id: newId(), name, query, color: 'blue', fav: 1, pos: posBetween(last ? last.pos : '', ''), created_at: Date.now() }); }
+  removeFilter(id) { this.filters.delete(id); this.queue({ kind: 'deleteFilter', id }); }
+  goals() { return { daily: 5, weekly: 25, daysOff: [0, 6], vacation: false, ...(this.prefs || {}) }; }
+  setGoals(p) { this.prefs = { ...this.goals(), ...p }; this.queue({ kind: 'prefs', id: 'prefs' }); }
 
   remove(id) {
     const gone = [id, ...this.subtasks(id, true).map((t) => t.id)];
@@ -309,6 +343,8 @@ export function taskNav() {
       <li><a href="#/tasks/inbox" data-nav="tasks/inbox"><span class="tk-nav-icon">📥</span><span>Inbox</span>${c.inbox ? `<small>${c.inbox}</small>` : ''}</a></li>
       ${tree.map(({ p, depth }) => `<li class="tk-col" style="--depth:${depth + 1}"><a href="#/tasks/p/${esc(p.id)}" data-nav="tasks/p/${esc(p.id)}"><span class="tk-dot" data-c="${esc(p.color || 'gray')}"></span><span>${esc(p.name)}</span>${openIn(p.id) ? `<small>${openIn(p.id)}</small>` : ''}</a></li>`).join('')}
       <li class="tk-col" style="--depth:1"><a href="#/tasks/new-project" data-act="newproject" class="muted">${ICONS.plus}<span>New collection</span></a></li>
+      ${tasks.filterList().filter((f) => f.fav).map((f) => `<li><a href="#/tasks/f/${esc(f.id)}" data-nav="tasks/f/${esc(f.id)}"><span class="tk-nav-icon">⧩</span><span>${esc(f.name)}</span></a></li>`).join('')}
+      <li class="tk-nav-row"><a href="#/tasks/filters" data-nav="tasks/filters"><span class="tk-nav-icon">⧩</span><span>Filters</span></a><a href="#/tasks/done" data-nav="tasks/done"><span class="tk-nav-icon">✓</span><span>Done</span></a><a href="#/tasks/progress" data-nav="tasks/progress"><span class="tk-nav-icon">📈</span><span>Progress</span></a></li>
       ${labels.length ? labels.map(([l, n]) => `<li><a href="#/tasks/l/${encodeURIComponent(l)}" data-nav="tasks/l/${esc(encodeURIComponent(l))}" class="tk-label-nav"><span class="tk-nav-icon">@</span><span>${esc(l)}</span><small>${n}</small></a></li>`).join('') : ''}
     </ul></section>`;
 }
@@ -327,6 +363,10 @@ function titleFor(view, param) {
   if (view === 'inbox') return { title: 'Inbox', icon: '📥' };
   if (view === 'p') { const p = tasks.projects.get(param); return { title: p ? p.name : 'Collection', icon: '', project: p }; }
   if (view === 'l') return { title: `@${param}`, icon: '🏷️' };
+  if (view === 'filters') return { title: 'Filters', icon: '⧩' };
+  if (view === 'f') { const f = tasks.filters.get(param); return { title: f ? f.name : 'Filter', icon: '⧩', filter: f }; }
+  if (view === 'done') return { title: 'Done', icon: '✓' };
+  if (view === 'progress') return { title: 'Progress', icon: '📈' };
   return { title: 'Tasks', icon: '' };
 }
 
@@ -352,6 +392,9 @@ function render() {
   const { el, view, param } = mounted;
   const info = titleFor(view, param);
   document.title = `${info.title} · Dogear`;
+  if (view === 'filters') { renderFilters(el); return; }
+  if (view === 'done') { renderDone(el); return; }
+  if (view === 'progress') { renderProgress(el); return; }
   const d = today();
   const sections = [];
   const showDone = mounted.showDone;
@@ -397,6 +440,13 @@ function render() {
         if (list.length) sections.push({ title: tasks.pathLabel(c.id, here), link: c.id, tasks: list, tree: true, nested: true });
       }
     }
+  } else if (view === 'f') {
+    // A saved filter: one list per comma part, open tasks only, by date.
+    const f = info.filter;
+    let lists = [];
+    try { lists = f ? filterLists(f.query, d) : []; } catch (err) { mounted.filterError = err instanceof FilterError ? err.message : String(err); }
+    const ctx = { projects: tasks.projects, sections: tasks.sections, me: store.user ? store.user.id : 'owner' };
+    for (const l of lists) sections.push({ title: lists.length > 1 ? l.title : '', tasks: sortTasks(tasks.open((t) => l.test(t, ctx)), opts.sort === 'manual' ? 'date' : opts.sort) });
   } else if (view === 'l') {
     const own = tasks.open((t) => (t.labels || []).includes(param));
     if (opts.group === 'section') sections.push({ title: '', tasks: sortTasks(own, opts.sort === 'manual' ? 'date' : opts.sort), add: { labels: [param] } });
@@ -419,10 +469,12 @@ function render() {
           ${view === 'inbox' || view === 'p' ? `<button type="button" class="btn ghost small" data-act="showdone">${showDone ? 'Hide done' : 'Show done'}</button>` : ''}
           ${view !== 'main' ? `<button type="button" class="btn ghost small" data-act="viewmenu" aria-haspopup="menu">View ▾</button>` : ''}
           ${p ? `<button type="button" class="icon-btn small" data-act="projectmenu" aria-label="Collection options">${ICONS.dots}</button>` : ''}
+          ${info.filter ? `<button type="button" class="btn ghost small" data-act="editfilter" data-filter="${esc(info.filter.id)}">Edit filter</button>` : ''}
         </div></header>
       ${quickAddHtml(defaults)}
       ${board ? `<div class="tk-board">${sections.map(secHtml).join('')}<section class="tk-column tk-newcol"><button type="button" class="tk-addday" data-act="addsection">${ICONS.plus} Add section</button></section></div>`
         : `${sections.map(secHtml).join('')}${canSection ? `<button type="button" class="tk-addday tk-addsection" data-act="addsection">${ICONS.plus} Add section</button>` : ''}`}
+      ${view === 'f' && info.filter ? `<p class="muted small tk-filter-q"><code>${esc(info.filter.query)}</code>${mounted.filterError ? ` · <span class="tk-bad">${esc(mounted.filterError)}</span>` : ''}</p>` : ''}
       ${!total && view !== 'main' && !board && !tasks.sectionsOf(here).length ? `<div class="tk-empty muted">No tasks here yet. Type one above: try <i>Call the bank tomorrow 10am p1</i>.</div>` : ''}
     </div>`;
   mounted.sections = sections;
@@ -434,7 +486,7 @@ function render() {
 // choice is saved with the collection so it follows to other devices) -----
 const SORTS = { manual: 'By hand', date: 'Date', priority: 'Priority', name: 'Name', added: 'Date added' };
 const GROUPS = { section: 'Sections', none: 'None', date: 'Date', priority: 'Priority', label: 'Label' };
-function viewKey(view, param) { return view === 'p' ? `p:${param}` : view === 'l' ? `l:${param}` : view; }
+function viewKey(view, param) { return view === 'p' || view === 'l' || view === 'f' ? `${view}:${param}` : view; }
 function viewOpts(key) {
   let o = {};
   try { o = JSON.parse(localStorage.getItem(`dogear:tk-view:${key}`) || '{}'); } catch { /* defaults */ }
@@ -590,7 +642,7 @@ function completeWithUndo(id) {
   if (navigator.vibrate) navigator.vibrate(10);
   const res = tasks.complete(id, true);
   const msg = res.moved ? `Next: ${dueLabel(res.moved)}` : 'Done';
-  toast(msg, { action: 'Undo', onAction: () => tasks.put({ ...res.before }), ms: 5000 });
+  toast(msg, { action: 'Undo', onAction: () => { tasks.put({ ...res.before }); if (res.log) tasks.unlog(res.log); }, ms: 5000 });
 }
 
 function wire(el) {
@@ -640,6 +692,7 @@ function wire(el) {
     }
     if (act === 'secmenu') sectionMenu(btn, btn.dataset.section);
     if (act === 'viewmenu') viewMenu(btn);
+    if (act === 'editfilter') filterDialog(tasks.filters.get(btn.dataset.filter));
     if (act === 'projectmenu') projectMenu(btn, mounted.param);
   };
   el.onpointerdown = (e) => {
@@ -683,6 +736,10 @@ function viewMenu(anchor) {
   const o = viewOpts(key);
   const here = view === 'p' ? param : null;
   const canBoard = view === 'p' || view === 'inbox';
+  if (view === 'f') {
+    menu(anchor, [{ label: 'Sort by', icon: '↕', submenu: () => Object.entries(SORTS).filter(([k]) => k !== 'manual').map(([k, label]) => ({ label, checked: (o.sort === 'manual' ? 'date' : o.sort) === k, onClick: () => { setViewOpts(key, { ...o, sort: k }); render(); } })) }]);
+    return;
+  }
   menu(anchor, [
     ...(canBoard ? [
       { label: 'List', icon: '☰', checked: !boardShown(here), onClick: () => { setBoard(here, false); render(); } },
@@ -980,3 +1037,161 @@ export function quickAddDialog(defaults = {}) {
   input.focus();
 }
 
+
+// ---------- Saved filters ----------
+const FILTER_EXAMPLES = [
+  ['Due soon, important', '(today | overdue | tomorrow) & (p1 | p2)'],
+  ['Waiting on others', '@waiting'],
+  ['This week at work', 'next 7 days & ##Work'],
+  ['No date yet', 'no date & !subtask'],
+  ['Deadlines coming', 'deadline & !deadline after: next week'],
+];
+
+function renderFilters(el) {
+  const list = tasks.filterList();
+  el.innerHTML = `<div class="de-panel tk-panel">
+    <header class="tk-head"><h1><span>⧩</span> Filters</h1><div class="tk-head-tools"><button type="button" class="btn primary small" data-act="newfilter">${ICONS.plus} New filter</button></div></header>
+    <ul class="tk-filters">${list.map((f) => `<li><a href="#/tasks/f/${esc(f.id)}"><span class="tk-dot" data-c="${esc(f.color || 'blue')}"></span><b>${esc(f.name)}</b> <code class="muted small">${esc(f.query)}</code></a>
+      <span class="muted small">${countFor(f)}</span>
+      <button type="button" class="icon-btn small" data-act="favfilter" data-filter="${esc(f.id)}" aria-pressed="${!!f.fav}" title="${f.fav ? 'Remove from the sidebar' : 'Show in the sidebar'}">${f.fav ? '★' : '☆'}</button>
+      <button type="button" class="icon-btn small" data-act="editfilter" data-filter="${esc(f.id)}" aria-label="Edit">✏️</button></li>`).join('') || '<li class="muted">No filters yet. Make one, or start from an example below.</li>'}</ul>
+    <h2 class="tk-sec-title"><span>Examples</span></h2>
+    <ul class="tk-filters">${FILTER_EXAMPLES.map(([n, q]) => `<li><span><b>${esc(n)}</b> <code class="muted small">${esc(q)}</code></span><button type="button" class="btn ghost small" data-act="usefilter" data-name="${esc(n)}" data-query="${esc(q)}">Use</button></li>`).join('')}</ul>
+    <h2 class="tk-sec-title"><span>How to write one</span></h2>
+    <div class="muted small tk-filter-help">
+      <p><code>today</code> <code>tomorrow</code> <code>overdue</code> <code>no date</code> <code>next 7 days</code> <code>due before: fri</code> <code>due after: today</code> <code>date: 24 dec</code></p>
+      <p><code>p1</code> to <code>p4</code> · <code>@label</code> (<code>@work*</code> for any starting with work) · <code>no labels</code> · <code>#Collection</code> · <code>##Collection</code> (and the ones inside it) · <code>#Inbox</code> · <code>/Section</code></p>
+      <p><code>deadline</code> · <code>deadline before: next week</code> · <code>recurring</code> · <code>subtask</code> · <code>no time</code> · <code>search: invoice</code> · <code>assigned to: me</code> · <code>unassigned</code></p>
+      <p>Join with <code>&amp;</code> (and), <code>|</code> (or), <code>!</code> (not) and brackets. A comma shows separate lists: <code>today, @waiting</code>.</p>
+    </div></div>`;
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const f = b.dataset.filter && tasks.filters.get(b.dataset.filter);
+    if (b.dataset.act === 'newfilter') filterDialog(null);
+    if (b.dataset.act === 'editfilter') filterDialog(f);
+    if (b.dataset.act === 'favfilter' && f) tasks.putFilter({ ...f, fav: f.fav ? 0 : 1 });
+    if (b.dataset.act === 'usefilter') filterDialog(null, { name: b.dataset.name, query: b.dataset.query });
+  };
+}
+
+function countFor(f) {
+  try {
+    const ctx = { projects: tasks.projects, sections: tasks.sections, me: store.user ? store.user.id : 'owner' };
+    const lists = filterLists(f.query);
+    const n = tasks.open((t) => lists.some((l) => l.test(t, ctx))).length;
+    return `${n} task${n === 1 ? '' : 's'}`;
+  } catch { return 'needs fixing'; }
+}
+
+function filterDialog(f, preset = {}) {
+  const d = h(`<dialog class="de-dialog tk-filterdlg"><form method="dialog">
+    <h2>${f ? 'Edit filter' : 'New filter'}</h2>
+    <label class="field">Name<input name="name" required maxlength="120"></label>
+    <label class="field">Query<input name="query" required maxlength="500" placeholder="today | overdue" spellcheck="false" autocomplete="off"></label>
+    <p class="small tk-filter-check muted"></p>
+    <label class="field">Colour<select name="color">${COLORS.map((c) => `<option value="${c}">${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}</select></label>
+    <label class="de-check"><input type="checkbox" name="fav"> Show in the sidebar</label>
+    <div class="de-dialog-actions">${f ? `<button type="button" class="btn danger" data-del>Delete</button>` : ''}<span style="flex:1"></span><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">${f ? 'Save' : 'Make filter'}</button></div>
+  </form></dialog>`);
+  document.body.append(d);
+  const form = $('form', d);
+  form.name.value = f ? f.name : preset.name || '';
+  form.query.value = f ? f.query : preset.query || '';
+  form.color.value = f ? f.color || 'blue' : 'blue';
+  form.fav.checked = f ? !!f.fav : true;
+  const check = () => {
+    const out = $('.tk-filter-check', d);
+    try {
+      const ctx = { projects: tasks.projects, sections: tasks.sections, me: store.user ? store.user.id : 'owner' };
+      const lists = filterLists(form.query.value);
+      const n = tasks.open((t) => lists.some((l) => l.test(t, ctx))).length;
+      out.textContent = `Matches ${n} open task${n === 1 ? '' : 's'}${lists.length > 1 ? ` in ${lists.length} lists` : ''}.`;
+      out.classList.remove('tk-bad');
+      return true;
+    } catch (err) { out.textContent = form.query.value.trim() ? err.message : ''; out.classList.add('tk-bad'); return false; }
+  };
+  form.query.addEventListener('input', check);
+  check();
+  d.addEventListener('close', () => {
+    if (d.returnValue === 'ok' && form.name.value.trim() && check()) {
+      const fields = { name: form.name.value.trim(), query: form.query.value.trim(), color: form.color.value, fav: form.fav.checked ? 1 : 0 };
+      const saved = f ? tasks.putFilter({ ...f, ...fields }) : tasks.addFilter(fields.name, fields.query);
+      if (!f) tasks.putFilter({ ...saved, ...fields });
+      location.hash = `#/tasks/f/${saved.id}`;
+    }
+    d.remove();
+  });
+  const del = $('[data-del]', d);
+  if (del) del.onclick = async () => { d.close(); if (await confirmDialog(`Delete "${f.name}"?`, 'Only the filter goes; no tasks are touched.', { ok: 'Delete', danger: true })) { tasks.removeFilter(f.id); location.hash = '#/tasks/filters'; } };
+  d.showModal();
+  form.name.focus();
+}
+
+// ---------- Done (history of finished tasks) ----------
+function renderDone(el) {
+  const days = mounted.doneDays || 14;
+  const from = addDays(today(), -(days - 1));
+  const log = [...tasks.done.values()].filter((x) => dayOf(x.at) >= from).sort((a, b) => b.at - a.at);
+  const byDay = new Map();
+  for (const x of log) { const k = dayOf(x.at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(x); }
+  el.innerHTML = `<div class="de-panel tk-panel">
+    <header class="tk-head"><h1><span>✓</span> Done</h1><div class="tk-head-tools"><a class="btn ghost small" href="#/tasks/progress">📈 Progress</a></div></header>
+    ${[...byDay.entries()].map(([day, list]) => `<section class="tk-sec"><h2 class="tk-sec-title"><span>${esc(dueLabel(day))}${day >= addDays(today(), -1) ? ` · ${esc(parseDay(day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }))}` : ''}</span><span class="muted small">${list.length}</span></h2>
+      <ul class="tk-list">${list.map((x) => { const p = x.project_id && tasks.projects.get(x.project_id); const live = tasks.tasks.get(x.task_id); return `<li class="tk-item done tk-doneitem"><span class="tk-check checked" aria-hidden="true">${ICONS.check}</span><div class="tk-body"${live ? ` data-open="${esc(live.id)}" role="button" tabindex="0"` : ''}><div class="tk-title">${esc(x.title || 'Untitled')}</div><div class="tk-meta"><span>${esc(new Date(x.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</span><span class="tk-proj">${p ? `<span class="tk-dot" data-c="${esc(p.color || 'gray')}"></span>${esc(tasks.pathLabel(p.id))}` : '📥 Inbox'}</span>${live && live.repeat ? '<span>🔁</span>' : ''}</div></div></li>`; }).join('')}</ul></section>`).join('') || '<div class="tk-empty muted">Nothing finished in this time yet.</div>'}
+    ${days < 400 ? `<p><button type="button" class="btn ghost" data-act="more">Show ${days < 30 ? '30 days' : days < 90 ? '90 days' : 'the past year'}</button></p>` : ''}
+  </div>`;
+  el.onclick = (e) => {
+    if (e.target.closest('[data-act="more"]')) { mounted.doneDays = days < 30 ? 30 : days < 90 ? 90 : 400; render(); return; }
+    const o = e.target.closest('[data-open]');
+    if (o) openTask(o.dataset.open);
+  };
+}
+
+// ---------- Progress: goals, streaks and charts (numbers worked out in taskstats.js) ----------
+function bars(items, goal, label) {
+  const max = Math.max(goal || 0, ...items.map((x) => x.n), 1);
+  return `<div class="tk-bars" role="img" aria-label="${esc(label)}">
+    ${goal ? `<div class="tk-goal-line" style="bottom:${(goal / max) * 100}%" title="Goal ${goal}"><span>Goal ${goal}</span></div>` : ''}
+    ${items.map((x) => `<div class="tk-bar-col" title="${esc(x.title)}: ${x.n}"><div class="tk-bar${goal && x.n >= goal ? ' met' : ''}${x.off ? ' off' : ''}" style="height:${(x.n / max) * 100}%"></div><span class="tk-bar-x">${esc(x.short)}</span></div>`).join('')}
+  </div>
+  <table class="sr-only"><caption>${esc(label)}</caption>${items.map((x) => `<tr><th>${esc(x.title)}</th><td>${x.n}</td></tr>`).join('')}</table>`;
+}
+
+function renderProgress(el) {
+  const g = tasks.goals();
+  const st = progressStats([...tasks.done.values()], g);
+  const fmt = (day, o) => parseDay(day).toLocaleDateString(undefined, o);
+  const top = new Map();
+  const since = Date.now() - 30 * 86400e3;
+  for (const x of tasks.done.values()) if (x.at >= since) { const k = x.project_id || ''; top.set(k, (top.get(k) || 0) + 1); }
+  const topList = [...top.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  el.innerHTML = `<div class="de-panel tk-panel">
+    <header class="tk-head"><h1><span>📈</span> Progress</h1><div class="tk-head-tools"><a class="btn ghost small" href="#/tasks/done">✓ Done</a></div></header>
+    <div class="tk-stats">
+      <div class="tk-stat"><span class="tk-stat-n">${st.today}<small>/${g.daily}</small></span><span class="muted small">Today${st.today >= g.daily && g.daily ? ' · goal met 🎉' : ''}</span></div>
+      <div class="tk-stat"><span class="tk-stat-n">${st.week}<small>/${g.weekly}</small></span><span class="muted small">This week${st.week >= g.weekly && g.weekly ? ' · goal met 🎉' : ''}</span></div>
+      <div class="tk-stat"><span class="tk-stat-n">${st.streak == null ? '⏸' : st.streak}</span><span class="muted small">${st.streak == null ? 'Streak paused (time off)' : `Day streak · best ${st.longest}`}</span></div>
+      <div class="tk-stat"><span class="tk-stat-n">${st.weekStreak}</span><span class="muted small">Week streak</span></div>
+    </div>
+    <h2 class="tk-sec-title"><span>Last 14 days</span></h2>
+    ${bars(st.days.map((x) => ({ n: x.n, off: x.off, title: fmt(x.day, { weekday: 'long', day: 'numeric', month: 'short' }), short: fmt(x.day, { weekday: 'narrow' }) })), g.daily, 'Tasks finished each day, last 14 days')}
+    <h2 class="tk-sec-title"><span>Last 8 weeks</span></h2>
+    ${bars(st.weeks.map((x) => ({ n: x.n, title: `Week of ${fmt(x.start, { day: 'numeric', month: 'short' })}`, short: fmt(x.start, { day: 'numeric', month: 'numeric' }) })), g.weekly, 'Tasks finished each week, last 8 weeks')}
+    ${topList.length ? `<h2 class="tk-sec-title"><span>Where they were, last 30 days</span></h2><ul class="tk-top">${topList.map(([id, n]) => { const p = id && tasks.projects.get(id); return `<li><span>${p ? `<span class="tk-dot" data-c="${esc(p.color || 'gray')}"></span>${esc(tasks.pathLabel(p.id))}` : id ? 'A collection that is gone' : '📥 Inbox'}</span><b>${n}</b></li>`; }).join('')}</ul>` : ''}
+    <h2 class="tk-sec-title"><span>Goals</span></h2>
+    <form class="tk-goals">
+      <label>Tasks a day<input type="number" name="daily" min="0" max="100" value="${g.daily}"></label>
+      <label>Tasks a week<input type="number" name="weekly" min="0" max="500" value="${g.weekly}"></label>
+      <fieldset><legend class="small muted">Days off (they don't break a streak)</legend>${[1, 2, 3, 4, 5, 6, 0].map((i) => `<label class="de-check"><input type="checkbox" name="off" value="${i}"${g.daysOff.includes(i) ? ' checked' : ''}> ${days[i]}</label>`).join('')}</fieldset>
+      <label class="de-check"><input type="checkbox" name="vacation"${g.vacation ? ' checked' : ''}> Time off (pause the streak)</label>
+    </form>
+    <p class="muted small">${st.total.toLocaleString()} tasks finished in the past year.</p>
+  </div>`;
+  el.onclick = null;
+  $('.tk-goals', el).addEventListener('change', (e) => {
+    const f = e.currentTarget;
+    tasks.setGoals({ daily: Number(f.daily.value) || 0, weekly: Number(f.weekly.value) || 0, daysOff: [...f.querySelectorAll('[name=off]:checked')].map((x) => Number(x.value)), vacation: f.vacation.checked });
+  });
+}

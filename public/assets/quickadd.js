@@ -75,7 +75,7 @@ export function nextDue(due, repeat, now = today()) {
 }
 
 // A date from a phrase, or null.
-function readDate(text, now) {
+export function readDate(text, now) {
   const t = text.toLowerCase();
   if (/^(today|tod|tonight)$/.test(t)) return now;
   if (/^(tomorrow|tmr|tmrw|tom)$/.test(t)) return addDays(now, 1);

@@ -206,6 +206,21 @@ export const MIGRATIONS = [
     `CREATE TRIGGER IF NOT EXISTS tasks_comments_ad AFTER DELETE ON tasks BEGIN
       DELETE FROM task_comments WHERE task_id = old.id; END`,
   ],
+  // 11: saved filters and task goals (each person's own), and a log of finished tasks (also for
+  // repeating ones, which move on instead of staying done) for the history and progress charts.
+  [
+    `CREATE TABLE IF NOT EXISTS task_filters (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL DEFAULT 'owner', name TEXT NOT NULL, query TEXT NOT NULL,
+      color TEXT, pos TEXT NOT NULL, fav INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS task_filters_user ON task_filters(user_id, updated_at)`,
+    `CREATE TABLE IF NOT EXISTS task_done (
+      id TEXT PRIMARY KEY, task_id TEXT NOT NULL, user_id TEXT NOT NULL DEFAULT 'owner', space_id TEXT NOT NULL DEFAULT 'personal-owner',
+      title TEXT NOT NULL DEFAULT '', project_id TEXT, at INTEGER NOT NULL, logged_at INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE INDEX IF NOT EXISTS task_done_user ON task_done(user_id, at)`,
+    // Synced by when the server got it (a phone offline for a day sends older times later).
+    `CREATE INDEX IF NOT EXISTS task_done_logged ON task_done(user_id, logged_at)`,
+    `CREATE TABLE IF NOT EXISTS task_prefs (user_id TEXT PRIMARY KEY, prefs TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once
