@@ -8,6 +8,7 @@ import { error } from './lib/http.js';
 import { verifyAccess, signinReason, reasonCode } from './lib/access.js';
 import { verifyMember, CollarUnavailable } from './members.js';
 import { collarUser } from './lib/collar.js';
+import { collarDeviceUser } from './devices.js';
 import { ensureSchema } from './db.js';
 import { makeApi, publicApi } from './api.js';
 import { deviceFromRequest } from './devices.js';
@@ -122,7 +123,7 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
 
 // What invited people can use: their pages, tasks and spaces (all checked per space). The
 // rest (devices, API keys, imports, reminders, Park and Bone, health) stays the owner's.
-const MEMBER_PATHS = /^\/api\/v1\/(tree|pages(\/.*)?|contents|search|files(\/[^/]+)?|trash\/empty|history\/[^/]+|spaces(\/.*)?|tasks(\/batch)?|export)$/;
+const MEMBER_PATHS = /^\/api\/v1\/(tree|pages(\/.*)?|contents|search|files(\/[^/]+)?|trash\/empty|history\/[^/]+|spaces(\/.*)?|tasks(\/batch)?|export|devices(\/[^/]+)?|quick\/.*)$/;
 
 const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
 
@@ -131,8 +132,19 @@ async function handleApp(request, env, ctx, url, apiImpl) {
   if (!m || m[1].startsWith('/v1/devices') || m[1].startsWith('/v1/keys')) return error(404, 'not_found', 'Not found');
   const fail = await schemaOr500(env);
   if (fail) return fail;
-  const device = await deviceFromRequest(request, env, ctx);
+  let device = await deviceFromRequest(request, env, ctx);
+  let member = null;
+  if (!device && env.COLLAR) {
+    // An invited person's phone: a Collar device token.
+    let c = null;
+    try { c = await collarDeviceUser(request, env, collarUser); } catch (err) {
+      if (err instanceof CollarUnavailable) return error(503, 'collar_unavailable', 'Sign-in is having a moment. Try again in a minute.');
+      throw err;
+    }
+    if (c) { member = c.user; device = { id: `collar:${c.deviceId}` }; }
+  }
   if (!device) return error(401, 'device_signin', 'This device is not linked (or was removed). Link it again from Settings on the web.');
+  if (member && !MEMBER_PATHS.test(`/api${m[1]}`)) return error(403, 'owner_only', 'Only the owner of this Dogear can use that');
   if (env.API_LIMIT) {
     const { success } = await env.API_LIMIT.limit({ key: `app:${device.id}` });
     if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
@@ -142,7 +154,7 @@ async function handleApp(request, env, ctx, url, apiImpl) {
   if (write && m[1] !== '/v1/files' && type && !/^application\/json\b/i.test(type)) return error(415, 'bad_type', 'Send JSON');
   const inner = new URL(url);
   inner.pathname = `/api${m[1]}`;
-  const res = await apiImpl(new Request(inner, request), env, { ...ctx, who: `device:${device.id}` });
+  const res = await apiImpl(new Request(inner, request), env, { ...ctx, who: `device:${device.id}`, member });
   return res || error(404, 'not_found', 'Not found');
 }
 

@@ -12,7 +12,7 @@ struct SettingsView: View {
     let openInEditor: (String) -> Void
 
     @AppStorage(Prefs.appearance) private var appearance = Appearance.system.rawValue
-    @AppStorage(Prefs.start) private var start = StartScreen.pages.rawValue
+    @AppStorage(Prefs.start) private var start = StartScreen.standard.rawValue
     @AppStorage(Prefs.reminders) private var reminders = true
     @AppStorage(Prefs.lock) private var lockOn = false
     @AppStorage(Prefs.lockDelay) private var lockDelay = LockDelay.now.rawValue
@@ -79,6 +79,7 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button("Open the full editor") { close(then: "") }
                     Button("Editor settings") { close(then: "#/settings") }
                     Button("Clear the offline copy") { confirmClear = true }.disabled(working)
                 } header: { Text("Storage") } footer: {

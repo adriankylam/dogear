@@ -30,7 +30,10 @@ final class WebShellTests: XCTestCase {
         window.makeKeyAndVisible()
         host.configure(link: link, session: session)
 
-        let booted = try await waitFor(host.webView, "document.querySelector('#side') && document.documentElement.dataset.shell === 'ios'")
+        // The first start of WebKit on a CI simulator can take well over 20 s (its web content
+        // process alone took ~10 s in a failed run, and a passing run needed 45 s in all), so the
+        // first boot gets a minute; nothing else in this test waits that long.
+        let booted = try await waitFor(host.webView, "document.querySelector('#side') && document.documentElement.dataset.shell === 'ios'", seconds: 60)
         XCTAssertTrue(booted, "the bundled web app didn't start")
         let modules = try await js(host.webView, "return typeof document.querySelector('.de-side-body')?.innerHTML")
         XCTAssertEqual(modules as? String, "string")

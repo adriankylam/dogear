@@ -42,6 +42,33 @@ final class PageCacheTests: XCTestCase {
         XCTAssertTrue(r.pages.first?.isFavourite == true)
     }
 
+    // Copied from a real /api/v1/tree answer with a shared space (stage 1 and 2 servers).
+    func testDecodesSpacesAndKeepsThemInTheSavedCopy() throws {
+        let json = #"{"now":1797064170133,"full":true,"pages":[{"id":"familypg01","space_id":"sp-family01","parent_id":null,"kind":"page","title":"Holidays","icon":null,"cover":null,"pos":"m","fav":false,"template":false,"props":null,"schema":null,"share_key":null,"edit_key":null,"trashed_at":null,"trash_root":false,"rev":1,"created_at":1797064170131,"updated_at":1797064170131}],"gone":[],"spaces":[{"id":"personal-owner","name":"Private","icon":null,"kind":"personal","owner_user":"owner","pos":"U","created_at":1797064170000,"updated_at":1797064170000,"role":"owner"},{"id":"sp-family01","name":"Family","icon":null,"kind":"shared","owner_user":"owner","pos":"m","created_at":1797064170129,"updated_at":1797064170129,"role":"owner"}],"personal":"personal-owner","user":{"id":"owner","owner":true},"totals":{"pages":1,"bytes":2,"files":0,"file_bytes":0},"limits":{"pages":20000}}"#
+        let r = try JSONDecoder().decode(TreeResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(r.pages.first?.space_id, "sp-family01")
+        XCTAssertEqual(r.spaces?.map(\.label), ["Private", "Family"])
+        XCTAssertEqual(r.personal, "personal-owner")
+        let s = PageCache.merge(PageCache.Stored(since: 0, pages: [:]), r)
+        let again = try JSONDecoder().decode(PageCache.Stored.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(again.spaces?.count, 2)
+        XCTAssertEqual(again.pages["familypg01"]?.space_id, "sp-family01")
+        // A list saved by an older app version (no spaces) still loads.
+        let old = try JSONDecoder().decode(PageCache.Stored.self, from: Data(#"{"since":3,"pages":{}}"#.utf8))
+        XCTAssertNil(old.spaces)
+    }
+
+    func testReadsCollarLinkCodes() {
+        let cl = "cl1_" + String(repeating: "aB-_", count: 10) + "xyz"
+        XCTAssertNotNil(PairLink.parse("dogear://pair?server=https://dogear.example.com&token=\(cl)&name=Kim"))
+        XCTAssertNil(PairLink.parse("dogear://pair?server=https://dogear.example.com&token=cl1_short"))
+    }
+
+    func testOpensOnTodayByDefault() {
+        XCTAssertEqual(StartScreen.standard, .today)
+        XCTAssertEqual(StartScreen.allCases.first, .today)
+    }
+
     func testReadsTheSavedCopyWithNumbers() throws {
         let json = #"{"id":"x2","parent_id":null,"kind":"page","title":"T","icon":null,"pos":"a","fav":1,"template":0,"trashed_at":null,"updated_at":4}"#
         let p = try JSONDecoder().decode(PageSummary.self, from: Data(json.utf8))
