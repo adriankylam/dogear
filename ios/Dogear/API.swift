@@ -17,6 +17,36 @@ struct PageSummary: Codable, Identifiable, Hashable {
     var isFavourite: Bool { (fav ?? 0) != 0 }
     var isTemplate: Bool { (template ?? 0) != 0 }
     var isTrashed: Bool { trashed_at != nil }
+
+    enum CodingKeys: String, CodingKey { case id, parent_id, kind, title, icon, pos, fav, template, trashed_at, updated_at }
+
+    init(id: String, parent_id: String?, kind: String, title: String, icon: String?, pos: String,
+         fav: Int?, template: Int?, trashed_at: Double?, updated_at: Double) {
+        self.id = id; self.parent_id = parent_id; self.kind = kind; self.title = title; self.icon = icon
+        self.pos = pos; self.fav = fav; self.template = template; self.trashed_at = trashed_at; self.updated_at = updated_at
+    }
+
+    // The server sends fav and template as true/false; the saved copy on the phone uses 0/1.
+    // Both are read here, so a change on either side can't stop the list loading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        parent_id = try c.decodeIfPresent(String.self, forKey: .parent_id)
+        kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "page"
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        icon = try? c.decodeIfPresent(String.self, forKey: .icon)
+        pos = (try? c.decodeIfPresent(String.self, forKey: .pos)) ?? ""
+        fav = Self.flag(c, .fav)
+        template = Self.flag(c, .template)
+        trashed_at = try? c.decodeIfPresent(Double.self, forKey: .trashed_at)
+        updated_at = (try? c.decodeIfPresent(Double.self, forKey: .updated_at)) ?? 0
+    }
+
+    private static func flag(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {
+        if let b = try? c.decodeIfPresent(Bool.self, forKey: key) { return b ? 1 : 0 }
+        if let i = try? c.decodeIfPresent(Int.self, forKey: key) { return i }
+        return nil
+    }
 }
 
 struct TreeResponse: Decodable {
