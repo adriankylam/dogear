@@ -599,3 +599,41 @@ html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-
 .de-people h3 { font-size: 1rem; margin: 12px 0 6px; }
 .de-invite-note { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--mini-line); border-radius: 10px; }
 .de-invite-note textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: .9rem; resize: vertical; }
+
+/* ---------- Tasks: sections, board, drag and drop ---------- */
+.tk-item { position: relative; }
+.tk-grip { position: absolute; left: -22px; top: 9px; width: 18px; height: 22px; color: var(--mini-muted); cursor: grab; opacity: 0; touch-action: none; display: grid; place-items: center; }
+.tk-grip svg { width: 16px; height: 16px; fill: currentColor; }
+.tk-item:hover .tk-grip, .tk-grip:focus-visible { opacity: 1; }
+@media (hover: none) { .tk-grip { opacity: .55; position: static; margin: 2px -4px 0 -4px; } }
+.tk-dragging { opacity: .35; }
+.tk-ghost { position: fixed; z-index: 1000; pointer-events: none; list-style: none; background: var(--mini-bg, #fff); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); opacity: .95; }
+.tk-drop-marker { height: 2px; background: var(--mini-accent, #3b6fd8); border-radius: 2px; margin: -1px 0; list-style: none; }
+.tk-list[data-zone] { min-height: 8px; }
+.tk-sec-title .icon-btn { margin-left: auto; opacity: .6; }
+.tk-sec-title > span + .btn { margin-left: auto; }
+.tk-addsection { margin-top: 4px; }
+.tk-panel.tk-wide { max-width: none; }
+.tk-board { display: flex; gap: 14px; overflow-x: auto; align-items: flex-start; padding-bottom: 12px; scroll-snap-type: x proximity; }
+.tk-column { flex: 0 0 280px; scroll-snap-align: start; background: color-mix(in srgb, var(--mini-text) 3%, transparent); border-radius: 10px; padding: 4px 10px 8px; margin: 0; }
+.tk-column .tk-sec-title { border-bottom: 0; }
+.tk-column .tk-list[data-zone] { min-height: 40px; }
+.tk-column .tk-item { background: var(--mini-bg, #fff); border: 1px solid var(--mini-line); border-radius: 8px; margin-bottom: 6px; padding-left: 8px; }
+.tk-column .tk-grip { left: auto; right: 30px; top: 8px; }
+.tk-newcol { background: transparent; }
+
+/* ---------- Tasks: deadlines, reminders, comments ---------- */
+.tk-deadline { color: var(--mini-muted); }
+.tk-deadline.today { color: #b7791f; }
+.tk-deadline.overdue { color: var(--bad); }
+.tk-d-remind { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 2px; }
+.tk-d-remind-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.tk-remind { cursor: pointer; border: 1px solid var(--mini-line); background: transparent; font: inherit; font-size: 12px; }
+.tk-remind.on { background: color-mix(in srgb, var(--mini-accent, #3b6fd8) 15%, transparent); border-color: var(--mini-accent, #3b6fd8); color: var(--mini-text); }
+.tk-comments { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.tk-comments li { border: 1px solid var(--mini-line); border-radius: 8px; padding: 6px 10px; }
+.tk-c-head { display: flex; align-items: center; gap: 6px; }
+.tk-c-head .icon-btn { margin-left: auto; }
+.tk-c-body { white-space: normal; overflow-wrap: anywhere; font-size: 14px; margin-top: 2px; }
+.tk-d-addcomment { display: flex; gap: 8px; align-items: flex-end; }
+.tk-d-addcomment textarea { flex: 1; font: inherit; padding: 6px 8px; border: 1px solid var(--mini-line); border-radius: 8px; background: transparent; color: inherit; resize: vertical; }

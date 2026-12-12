@@ -222,8 +222,16 @@ export async function completeTask(env, id, { tz = HOME_TZ, origin = null, now =
     r.done_at = now;
     r.remind_at = null;
   }
-  await db.prepare('UPDATE tasks SET due = ?, done_at = ?, remind_at = ?, updated_at = ? WHERE id = ?')
-    .bind(r.due, r.done_at, r.remind_at, now, id).run();
+  // Several reminders (minutes before the time) move with the date.
+  r.remind_times = null;
+  if (r.remind_at && r.reminders) {
+    let mins = [];
+    try { mins = JSON.parse(r.reminders); } catch { /* just the one */ }
+    const times = mins.map((m) => r.remind_at - m * 60000).sort((x, y) => x - y);
+    if (times.length) { r.remind_times = JSON.stringify(times); r.remind_at = times.find((x) => x > now) ?? times[times.length - 1]; }
+  }
+  await db.prepare('UPDATE tasks SET due = ?, done_at = ?, remind_at = ?, remind_times = ?, updated_at = ? WHERE id = ?')
+    .bind(r.due, r.done_at, r.remind_at, r.remind_times, now, id).run();
   await kick(env, ctx);
   return { task: out(r, await projectMap(db, env, ctx), origin) };
 }

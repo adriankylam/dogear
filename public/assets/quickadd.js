@@ -142,7 +142,7 @@ const REPEAT_RE = new RegExp(`\\bevery (other )?((?:\\d{1,3} )?(?:day|week|month
 
 export function parseQuick(input, { projects = [], now = today() } = {}) {
   let text = ` ${input} `;
-  const out = { title: '', due: null, time: null, repeat: null, priority: 4, labels: [], project: null, found: [] };
+  const out = { title: '', due: null, time: null, repeat: null, priority: 4, labels: [], project: null, found: [], deadline: null, duration: null, reminders: null, section: null };
   const take = (re, fn) => {
     const m = re.exec(text);
     if (!m) return false;
@@ -152,6 +152,20 @@ export function parseQuick(input, { projects = [], now = today() } = {}) {
     return true;
   };
   take(/\s[pP]([1-4])(?=\s)/, (m) => { out.priority = Number(m[1]); });
+  // {Friday} = deadline, "for 45 min" = how long, !30m = remind 30 minutes before (!0 = at the time),
+  // /Next = into the section called Next.
+  take(/\s\{([^{}]{1,40})\}(?=\s)/, (m) => { const d = readDate(m[1].trim(), now); if (!d) return false; out.deadline = d; });
+  take(/\sfor (\d{1,3}) ?(m|min|mins|minutes?|h|hr|hrs|hours?)(?=\s)/i, (m) => {
+    const n = Number(m[1]) * (/^h/i.test(m[2]) ? 60 : 1);
+    if (!n || n > 1440) return false;
+    out.duration = n;
+  });
+  while (take(/\s!(\d{1,3})(m|min|h|d)?(?=\s)/i, (m) => {
+    const n = Number(m[1]) * ({ h: 60, d: 1440 }[(m[2] || 'm').toLowerCase()] || 1);
+    if (n > 40320) return false;
+    out.reminders = [...new Set([...(out.reminders || []), n])].sort((a, b) => a - b);
+  }));
+  take(/\s\/([\p{L}\p{N}_-]+)(?=\s)/u, (m) => { out.section = m[1].replace(/_/g, ' '); });
   while (take(/\s@([\p{L}\p{N}_-]+)(?=\s)/u, (m) => { out.labels.push(m[1]); }));
   take(/\s#([\p{L}\p{N}_-]+)(?=\s)/u, (m) => {
     const want = m[1].replace(/_/g, ' ').toLowerCase();

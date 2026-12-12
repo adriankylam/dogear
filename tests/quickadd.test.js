@@ -49,3 +49,15 @@ test('repeats move on', () => {
   assert.equal(firstDue('every sat,sun', now), '2026-12-12');
   assert.equal(dueLabel('2026-12-12', now), 'Tomorrow');
 });
+
+test('quick add: deadline, duration, reminders and section', async () => {
+  const { parseQuick } = await import('../public/assets/quickadd.js');
+  const q = parseQuick('Send report tomorrow 3pm for 45 min {fri} !30m !0 /Next #Work p2', { now: '2026-12-12' });
+  assert.equal(q.title, 'Send report');
+  assert.equal(q.deadline, '2026-12-18');
+  assert.equal(q.duration, 45);
+  assert.deepEqual(q.reminders, [0, 30]);
+  assert.equal(q.section, 'Next');
+  assert.equal(parseQuick('Run for 2h', { now: '2026-12-12' }).duration, 120);
+  assert.equal(parseQuick('Read {nonsense words}', { now: '2026-12-12' }).title, 'Read {nonsense words}');
+});
