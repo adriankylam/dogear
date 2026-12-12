@@ -34,7 +34,7 @@ ios/scripts/bundle-web.sh       # copies public/ into ios/Web
 cd ios && xcodegen generate && open Dogear.xcodeproj
 ```
 
-To try it against your computer, run `node .github/serve.mjs` and link with a code made at
+To try it against your computer, run `node --import ./tests/cf-shim.mjs .github/serve.mjs` and link with a code made at
 http://localhost:8787/#/settings (localhost codes are allowed over http for testing).
 
 ## TestFlight

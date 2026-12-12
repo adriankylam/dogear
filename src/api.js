@@ -6,6 +6,9 @@ import { listRoutes } from './lists.js';
 import { taskRoutes } from './tasks.js';
 import { pushRoutes } from './push.js';
 import { parkRoutes } from './park.js';
+import { keyRoutes } from './keys.js';
+import { quickRoutes } from './taskapi.js';
+import { vikunjaRoutes } from './vikunja.js';
 import { guardPaused, retryAfter } from './lib/guard.js';
 
 export const LIMITS = {
@@ -185,6 +188,9 @@ export function makeApi() {
     ...parkRoutes({ createPages, randomKey, limits: LIMITS }),
     ...deviceRoutes,
     ...taskRoutes,
+    ...quickRoutes,
+    ...keyRoutes,
+    ...vikunjaRoutes,
     ...pushRoutes,
     // Page list, synced by "changed since": the page keeps a copy and asks only for changes.
     'GET /api/v1/tree': async (req, env, ctx, p, url) => {

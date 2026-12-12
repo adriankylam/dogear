@@ -9,6 +9,7 @@ import { verifyAccess, signinReason, reasonCode } from './lib/access.js';
 import { ensureSchema } from './db.js';
 import { makeApi, publicApi } from './api.js';
 import { deviceFromRequest } from './devices.js';
+import { keyFromRequest } from './keys.js';
 
 const api = makeApi();
 // What an Access service token (Kennel, the dashboard) may read.
@@ -19,14 +20,14 @@ function isLocal(url) {
 }
 
 // Writes must come from this site's own page: same origin, a custom header, and JSON
-// (file uploads send the file's own type instead).
+// (file uploads and the Vikunja import send the file's own type instead).
 function writeGuard(request, url) {
   const origin = request.headers.get('origin');
   const site = request.headers.get('sec-fetch-site');
   if (origin && origin !== url.origin) return false;
   if (!origin && site && site !== 'same-origin') return false;
   if (request.headers.get('x-dogear') !== '1') return false;
-  if (url.pathname === '/api/v1/files') return true;
+  if (url.pathname === '/api/v1/files' || url.pathname === '/api/v1/import/vikunja') return true;
   const type = request.headers.get('content-type');
   if (type && !/^application\/json\b/i.test(type)) return false;
   return true;
@@ -72,6 +73,9 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
 
   // Phone and tablet apps: Access is bypassed for /api/app/*, so the device token is the sign-in.
   if (url.pathname.startsWith('/api/app/')) return handleApp(request, env, ctx, url, apiImpl);
+  // Other apps (Shortcuts, Zapier, n8n): Access is bypassed for /api/ext/*; an API key reaches
+  // only the tasks API.
+  if (url.pathname.startsWith('/api/ext/')) return handleExt(request, env, ctx, url, apiImpl);
 
   let who = await verifyAccess(request, env);
   if (!who && env.DEV_EMAIL && isLocal(url)) who = env.DEV_EMAIL; // wrangler dev only
@@ -103,7 +107,7 @@ const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
 
 async function handleApp(request, env, ctx, url, apiImpl) {
   const m = APP_PATH.exec(url.pathname);
-  if (!m || m[1].startsWith('/v1/devices')) return error(404, 'not_found', 'Not found');
+  if (!m || m[1].startsWith('/v1/devices') || m[1].startsWith('/v1/keys')) return error(404, 'not_found', 'Not found');
   const fail = await schemaOr500(env);
   if (fail) return fail;
   const device = await deviceFromRequest(request, env, ctx);
@@ -121,7 +125,27 @@ async function handleApp(request, env, ctx, url, apiImpl) {
   return res || error(404, 'not_found', 'Not found');
 }
 
+const EXT_PATH = /^\/api\/ext\/v1\/((?:tasks|projects)(?:\/.*)?)$/;
+
+async function handleExt(request, env, ctx, url, apiImpl) {
+  const m = EXT_PATH.exec(url.pathname);
+  if (!m) return error(404, 'not_found', 'Not found. Try GET /api/ext/v1/tasks?view=today');
+  const fail = await schemaOr500(env);
+  if (fail) return fail;
+  const key = await keyFromRequest(request, env, ctx);
+  if (!key) return error(401, 'key_signin', 'Send a Dogear API key as "Authorization: Bearer dgk_..." (make one in Settings)');
+  if (env.API_LIMIT) {
+    const { success } = await env.API_LIMIT.limit({ key: `ext:${key.id}` });
+    if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
+  }
+  const inner = new URL(url);
+  inner.pathname = `/api/v1/quick/${m[1]}`;
+  const res = await apiImpl(new Request(inner, request), env, { ...ctx, who: `key:${key.id}` });
+  return res || error(404, 'not_found', 'Not found');
+}
+
 export { Reminders } from './reminders.js';
+export { DogearTasks } from './entry.js';
 
 export default {
   fetch: (request, env, ctx) => handle(request, env, ctx),

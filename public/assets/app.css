@@ -482,6 +482,7 @@ kbd { font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 
 /* ---------- Linked devices, iPhone app ---------- */
 .de-devices { list-style: none; margin: 8px 0 12px; padding: 0; }
 .de-devices li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--mini-line); }
+.de-api-help { overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: var(--mini-surface-2); font-size: 12px; line-height: 1.5; }
 .de-dev-name { font-weight: 500; flex: 1; min-width: 140px; }
 .de-pair { width: min(380px, calc(100vw - 24px)); text-align: center; }
 .de-qr { background: #fff; border-radius: 12px; padding: 8px; margin: 12px auto; width: 240px; }

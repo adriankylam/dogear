@@ -62,20 +62,30 @@ Done: repo, D1 `dogear` (id in `wrangler.jsonc`), R2 bucket `dogear-files`.
 3. **Access**: Zero Trust › Access › Applications › Add › Self-hosted, domain
    `dogear.adrianlam.com`, the same Allow policy as Kennel and Paws. Then add a second
    application on the same domain with a **Bypass** policy (Everyone) for these paths:
-   `share/*`, `list/*`, `api/public/*`, `api/app/*`, `icons/*`. (The Worker checks the device
-   key on `api/app/*` itself; public links only reach the one shared page.)
+   `share/*`, `list/*`, `api/public/*`, `api/app/*`, `api/ext/*`, `icons/*`. (The Worker checks
+   the device key on `api/app/*` and the API key on `api/ext/*` itself; public links only reach
+   the one shared page.)
 4. **Secrets** (the `dogear` Worker › Settings › Variables and Secrets, as Secret):
    `ACCESS_TEAM` (your team name, the part before `.cloudflareaccess.com`), `ACCESS_AUD` (the
    Application Audience tag of the main Access app), `ALLOWED_EMAIL` (your email).
    Optional: `SERVICE_TOKEN_ID` (Kennel's service token, read-only health).
 5. Open `https://dogear.adrianlam.com`. `GET /api/v1/health` shows `ok: true`.
 
+## Tasks API for other apps
+
+- **API keys** (Settings › API keys): `Authorization: Bearer dgk_…` on `/api/ext/v1/*`, which
+  reaches only the tasks API in `src/taskapi.js` (list today/overdue/upcoming/inbox/open, add
+  in words or fields, complete, reopen, projects). For Shortcuts, Zapier, IFTTT, n8n, scripts.
+- **Other Workers** bind the `DogearTasks` entrypoint (`src/entry.js`) instead, with no key:
+  `{ "binding": "DOGEAR", "service": "dogear", "entrypoint": "DogearTasks" }`.
+- **Vikunja**: Settings › Import tasks from Vikunja takes the "Export your data" zip.
+
 ## Working on it
 
 ```sh
 npm test                       # unit and API tests (Node's test runner, D1 faked over node:sqlite)
-node .github/serve.mjs         # the app with an in-memory database at http://localhost:8787
-node .github/smoke.mjs         # browser test (needs Playwright's Chromium)
+node --import ./tests/cf-shim.mjs .github/serve.mjs # the app with an in-memory database at http://localhost:8787
+node --import ./tests/cf-shim.mjs .github/smoke.mjs # browser test (needs Playwright's Chromium)
 node .github/mini-style-check.mjs
 ```
 

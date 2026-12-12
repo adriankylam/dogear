@@ -692,6 +692,54 @@ async function importLeash(anchor) {
   } })));
 }
 
+async function importVikunja(file, includeDone) {
+  toast('Importing from Vikunja…', { ms: 60000 });
+  try {
+    const out = await api('POST', `/api/v1/import/vikunja?done=${includeDone ? 1 : 0}&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || '')}`,
+      file, { raw: true, headers: { 'content-type': file.type || 'application/octet-stream' } });
+    await tasks.sync();
+    const left = [out.skipped.attachments && `${out.skipped.attachments} attachment(s)`, out.skipped.assignees && `${out.skipped.assignees} assignee(s)`].filter(Boolean);
+    toast(`Imported ${out.tasks} task(s) (${out.open} open) in ${out.projects} project(s)${left.length ? `. Not brought over: ${left.join(', ')}` : ''}`, { ms: 10000 });
+    go('/tasks/today');
+  } catch (err) { toast(`Import failed: ${err.message}`, { ms: 10000 }); }
+}
+
+async function loadKeys() {
+  const list = $('.de-keys', main);
+  if (!list) return;
+  try {
+    const { keys } = await api('GET', '/api/v1/keys');
+    list.innerHTML = keys.length ? keys.map((k) => `<li data-id="${esc(k.id)}"><span class="de-dev-name">${esc(k.name)}</span>
+      <span class="muted small">Made ${esc(dateTime(k.created_at))} · ${k.last_used_at ? `last used ${esc(relTime(k.last_used_at))}` : 'not used yet'}</span>
+      <button type="button" class="btn small danger" data-act="revoke">Remove</button></li>`).join('') : '<li class="muted small">No API keys yet.</li>';
+  } catch (err) { list.innerHTML = `<li class="muted small">${esc(err.message)}</li>`; }
+  list.onclick = async (e) => {
+    const b = e.target.closest('[data-act="revoke"]');
+    if (!b) return;
+    const li = b.closest('li');
+    if (!(await confirmDialog('Remove this API key?', `Anything using "${$('.de-dev-name', li).textContent}" stops working at once.`, { ok: 'Remove', danger: true }))) return;
+    try { await api('DELETE', `/api/v1/keys/${li.dataset.id}`); loadKeys(); } catch (err) { toast(err.message); }
+  };
+  $('[data-act="new-key"]', main).onclick = newKey;
+}
+
+async function newKey() {
+  const name = await promptDialog('Make an API key', { label: 'What is it for?', value: 'Shortcuts', ok: 'Make key' });
+  if (!name) return;
+  let out;
+  try { out = await api('POST', '/api/v1/keys', { name }); } catch (err) { toast(err.message); return; }
+  const dlg = h(`<dialog class="de-dialog de-pair"><h2>Your API key</h2>
+    <p class="muted small">Copy it now: it is shown only once. Anyone with it can add and tick off your tasks, so keep it private.</p>
+    <div class="de-share-link"><input readonly aria-label="API key" value="${esc(out.secret)}"><button type="button" class="btn small" data-copy>Copy</button></div>
+    <p class="muted small">Address: <code>${esc(out.base)}</code></p>
+    <div class="de-dialog-actions"><button type="button" class="btn primary" data-close>Done</button></div></dialog>`);
+  document.body.append(dlg);
+  dlg.querySelector('[data-copy]').onclick = async () => { await navigator.clipboard.writeText(out.secret); toast('Copied'); };
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  dlg.addEventListener('close', () => { dlg.remove(); loadKeys(); });
+  dlg.showModal();
+}
+
 async function historyDialog(p) {
   const d = h(`<dialog class="de-dialog de-history"><div class="de-history-wrap"><aside><h2>Page history</h2><ul class="de-hlist"><li class="muted">Loading…</li></ul></aside>
     <section class="de-hpreview"><p class="muted">Pick a version to see it.</p></section></div>
@@ -820,7 +868,11 @@ function showSettings() {
         <p class="muted small">Light or dark: use the theme button in the apps menu (top right).</p></section>
       <section><h2>Import</h2><p class="muted small">Markdown (.md, .txt), CSV (.csv becomes a database), a .zip of those (folders become nested pages), or a Dogear backup (.json). Imported pages go under a new "Imported" page.</p>
         <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button>
-        <button type="button" class="btn" data-act="import-leash">${ICONS.board} Import a Leash board…</button></section>
+        <button type="button" class="btn" data-act="import-leash">${ICONS.board} Import a Leash board…</button>
+        <button type="button" class="btn" data-act="import-vikunja">${ICONS.import} Import tasks from Vikunja…</button>
+        <label class="de-switch inline"><input type="checkbox" checked data-vk-done><span>Include finished tasks</span></label>
+        <input type="file" accept=".zip,.json,application/zip,application/json" data-vk-file hidden>
+        <p class="muted small">Use the zip from Vikunja's Settings, "Export your data". Projects, due dates, repeats, priorities, labels and descriptions come across. Importing the same export again updates those tasks rather than copying them.</p></section>
       <section><h2>Export</h2><p class="muted small">Everything as a .zip: one Markdown file per page in folders, a CSV per database, your pictures and files, and a full backup (dogear-backup.json) that Import can read back.</p>
         <button type="button" class="btn" data-act="export">${ICONS.export} Export everything</button> <label class="de-switch inline"><input type="checkbox" checked data-files><span>Include pictures and files</span></label></section>
       <section><h2>Storage</h2>${t && lim ? `
@@ -836,6 +888,17 @@ function showSettings() {
       <section data-devices ${IN_APP ? 'hidden' : ''}><h2>iPhone and iPad</h2><p class="muted small">Link the Dogear app on a phone or tablet. Each device gets its own key, so removing one signs only that device out.</p>
         <ul class="de-devices"></ul>
         <button type="button" class="btn" data-act="link-device">${ICONS.plus} Link a device…</button></section>
+      <section data-keys ${IN_APP ? 'hidden' : ''}><h2>API keys</h2><p class="muted small">For Shortcuts, Zapier, IFTTT, n8n or your own scripts. A key can add, list and tick off tasks (nothing else) at <code>${esc(location.origin)}/api/ext/v1</code>. Send it as <code>Authorization: Bearer dgk_…</code>.</p>
+        <ul class="de-devices de-keys"></ul>
+        <button type="button" class="btn" data-act="new-key">${ICONS.plus} Make an API key…</button>
+        <details class="small"><summary>How to use it</summary><pre class="de-api-help">GET  /api/ext/v1/tasks?view=today      today and overdue
+GET  /api/ext/v1/tasks?view=upcoming   the next 7 days
+     (also view=overdue, inbox, open; &amp;project=Home; &amp;tz=Australia/Melbourne)
+POST /api/ext/v1/tasks                 {"text": "Buy milk tomorrow 5pm #Home @shops p1"}
+     or {"title": "…", "due": "2026-12-24", "time": "09:00", "project": "Home"}
+POST /api/ext/v1/tasks/ID/complete     tick off (a repeating task moves on)
+POST /api/ext/v1/tasks/ID/reopen
+GET  /api/ext/v1/projects</pre></details></section>
       <section><h2>Keyboard</h2><p class="muted small">Press <kbd>?</kbd> anywhere for every shortcut. The essentials: <kbd>Ctrl</kbd>+<kbd>K</kbd> find, <kbd>Alt</kbd>+<kbd>N</kbd> new page, <kbd>/</kbd> in a block for the block menu, <kbd>[[</kbd> to link a page.</p></section>
     </div>`;
   $('[data-set="font"]', main).value = settings.font;
@@ -866,6 +929,9 @@ function showSettings() {
     input.click();
   });
   $('[data-act="import-leash"]', main).addEventListener('click', (e) => importLeash(e.target.closest('button')));
+  const vkFile = $('[data-vk-file]', main);
+  $('[data-act="import-vikunja"]', main).addEventListener('click', () => vkFile.click());
+  vkFile.addEventListener('change', () => { if (vkFile.files[0]) importVikunja(vkFile.files[0], $('[data-vk-done]', main).checked); vkFile.value = ''; });
   $('[data-act="export"]', main).addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     b.disabled = true;
@@ -873,7 +939,7 @@ function showSettings() {
     catch (err) { toast(`Export failed: ${err.message}`); }
     b.disabled = false;
   });
-  if (!IN_APP) { loadDevices(); setupReminders(); }
+  if (!IN_APP) { loadDevices(); loadKeys(); setupReminders(); }
   markActive();
 }
 

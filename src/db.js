@@ -111,6 +111,14 @@ export const MIGRATIONS = [
       id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
       name TEXT, created_at INTEGER NOT NULL)`,
   ],
+  // 6: personal API keys (Shortcuts, Zapier, n8n...) for the tasks API at /api/ext/v1, and an
+  // index for "open tasks by date" (Today, Overdue, Upcoming) so those reads stay small.
+  [
+    `CREATE TABLE IF NOT EXISTS api_keys (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL, last_used_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS tasks_open_due ON tasks(due) WHERE done_at IS NULL`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once
