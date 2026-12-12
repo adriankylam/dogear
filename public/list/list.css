@@ -33,3 +33,23 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .ls-sep { height: 14px; }
 .ls-foot { margin-top: 22px; }
 @media (hover: hover) { .ls-del { opacity: 0; } .ls-item:hover .ls-del { opacity: .6; } }
+
+.ls-opts { display: inline-flex; gap: 14px; }
+.ls-shopbar select { font: 14px var(--mini-font); color: var(--mini-text); background: var(--mini-surface); border: 1px solid var(--mini-line); border-radius: 8px; padding: 4px 6px; margin-left: 4px; }
+.ls-copy { border: 1px solid var(--mini-line); background: var(--mini-surface); color: var(--mini-text); border-radius: 8px; padding: 5px 10px; cursor: pointer; font-family: var(--mini-font); }
+.ls-store { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; font: 700 13px/1 var(--mini-font); text-decoration: none; color: #fff; opacity: .85; }
+.ls-store--woolworths { background: #178841; }
+.ls-store--coles { background: #e01a22; }
+.ls-store.picked { box-shadow: 0 0 0 2px var(--mini-bg), 0 0 0 4px var(--mini-accent); }
+.ls-store:hover, .ls-store:focus-visible { opacity: 1; }
+.ls-more { flex: none; width: 36px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--mini-muted); cursor: pointer; border-radius: 8px; }
+.ls-dialog { border: 1px solid var(--mini-line); border-radius: 14px; background: var(--mini-bg); color: var(--mini-text); padding: 18px; width: min(520px, calc(100vw - 24px)); }
+.ls-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+.ls-dialog h2 { font-size: 1.15rem; margin: 0 0 6px; word-break: break-word; }
+.ls-field { display: block; margin: 12px 0; font-size: .95rem; }
+.ls-field a { margin-left: 6px; color: var(--mini-accent); }
+.ls-field input { display: block; width: 100%; margin-top: 4px; font: 15px var(--mini-font); color: var(--mini-text); background: var(--mini-surface); border: 1px solid var(--mini-line); border-radius: 10px; padding: 10px 12px; }
+.ls-err { color: #cf222e; min-height: 1em; }
+.ls-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ls-btn { font: 15px var(--mini-font); border: 1px solid var(--mini-line); background: var(--mini-surface); color: var(--mini-text); border-radius: 10px; padding: 8px 16px; cursor: pointer; }
+.ls-btn--primary { background: var(--mini-accent); border-color: var(--mini-accent); color: #fff; }

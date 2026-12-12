@@ -2,6 +2,7 @@
 // database), quick find, trash, settings, sharing, history, import and export.
 import { esc, renderReadOnly, plain } from '/share/render.js';
 import { store, api, newId, posBetween, byPos, ApiError } from './store.js';
+import { shoppingDialog } from './shoptools.js';
 import { $, $$, h, menu, popover, closeMenus, ICONS, toast, confirmDialog, promptDialog, emojiPicker, relTime, dateTime, debounce } from './ui.js';
 import { createEditor } from './editor.js';
 import { mountDatabase, renderRowProps, defaultSchema, configure as configureDb, schemaOf, downloadCsv } from './dbview.js';
@@ -500,11 +501,24 @@ function pageMenu(anchor, p) {
     !row ? { label: p.template ? 'Stop using as a template' : 'Use as a template', icon: ICONS.template, onClick: () => { store.update(p.id, { template: !p.template }); toast(p.template ? 'Saved as a template. Find it under New.' : 'No longer a template'); } } : null,
     '-',
     { label: 'Share…', icon: ICONS.share, onClick: () => shareDialog(p) },
+    p.kind === 'page' && !row && store.isOwner ? { label: 'Shopping tools…', icon: '🛒', onClick: () => openShopping(p) } : null,
     p.kind !== 'db' ? { label: 'Page history', icon: ICONS.history, onClick: () => historyDialog(p) } : null,
     p.kind === 'db' ? { label: 'Download as CSV', icon: ICONS.export, onClick: () => downloadCsv(p) } : { label: 'Download as Markdown', icon: ICONS.export, onClick: () => exportPageMd(p, { lookup, fileUrl }) },
     '-',
     { label: 'Move to trash', icon: ICONS.trash, danger: true, kbd: '', onClick: () => trashPage(p) },
   ]);
+}
+
+// Shopping tools change the list on the server (Mealie, recipes), so unsaved edits go first
+// and the page is read again afterwards.
+function openShopping(p) {
+  shoppingDialog(p, {
+    beforeChange: async () => { if (current && current.editor) current.editor.flush(); await store.flush().catch(() => {}); },
+    reload: async () => {
+      try { await store.content(p.id, { fresh: true }); } catch { /* offline: next open */ }
+      if (current && current.id === p.id) { closeCurrent(); showPage(p.id); }
+    },
+  });
 }
 
 function trashPage(p) {

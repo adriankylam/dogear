@@ -3,6 +3,7 @@ import { router, json, error } from './lib/http.js';
 import { searchText, pageLinks, fileKeys, ID_RE } from './text.js';
 import { deviceRoutes } from './devices.js';
 import { listRoutes } from './lists.js';
+import { shoppingRoutes, publicShoppingRoutes } from './shopping.js';
 import { taskRoutes } from './tasks.js';
 import { pushRoutes } from './push.js';
 import { parkRoutes } from './park.js';
@@ -191,6 +192,7 @@ export async function housekeeping(env, t = now()) {
 export function makeApi() {
   return router({
     ...parkRoutes({ createPages, randomKey, limits: LIMITS }),
+    ...shoppingRoutes,
     ...spaceRoutes,
     ...deviceRoutes,
     ...taskRoutes,
@@ -522,6 +524,7 @@ export async function serveFile(env, r, cache) {
 // Shared pages (no sign-in): one indexed row per request, cached at the edge for a minute.
 export const publicApi = router({
   ...listRoutes,
+  ...publicShoppingRoutes,
   'GET /api/public/:key': async (req, env) => {
     const key = new URL(req.url).pathname.split('/')[3];
     if (!SHARE_RE.test(key)) return error(404, 'not_found', 'This page is not shared');

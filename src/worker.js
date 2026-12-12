@@ -50,7 +50,7 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
 
   // Shared pages: open to anyone with the link. GET only, one indexed row per request.
   if (url.pathname.startsWith('/api/public/')) {
-    const listEdit = request.method === 'POST' && /^\/api\/public\/list\/[A-Za-z0-9_-]+\/ops$/.test(url.pathname);
+    const listEdit = request.method === 'POST' && /^\/api\/public\/list\/[A-Za-z0-9_-]+\/(ops|product|sync)$/.test(url.pathname);
     if (request.method !== 'GET' && request.method !== 'HEAD' && !listEdit) return error(405, 'method_not_allowed', 'Use GET', { headers: { allow: 'GET, HEAD' } });
     if (listEdit && (!writeGuard(request, url) || !/^application\/json\b/i.test(request.headers.get('content-type') || ''))) {
       return error(403, 'cross_site', 'Changes must come from the list page');

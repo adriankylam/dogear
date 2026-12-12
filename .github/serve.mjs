@@ -2,6 +2,7 @@
 // real Worker (src/worker.js) on an in-memory database and file store. No outside network.
 //   node .github/serve.mjs            -> http://localhost:8787 (signed in as me@example.com)
 //   SIGNED_OUT=1 node .github/serve.mjs
+//   FAKE_MEALIE=1 node .github/serve.mjs   (a stand-in Mealie, for the shopping tools)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname, dirname } from 'node:path';
@@ -10,6 +11,7 @@ import { handle } from '../src/worker.js';
 import { resetSchemaCache } from '../src/db.js';
 import { FakeD1 } from '../tests/d1.js';
 import { fakeR2 } from '../tests/helpers.js';
+import { fakeMealie } from '../tests/fake-mealie.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon', '.txt': 'text/plain' };
@@ -56,6 +58,8 @@ export function serve(env, port = 0) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = await serve(makeEnv({ signedIn: !process.env.SIGNED_OUT }), Number(process.env.PORT || 8787));
+  const env = makeEnv({ signedIn: !process.env.SIGNED_OUT });
+  if (process.env.FAKE_MEALIE) { const m = fakeMealie(); m.install(); Object.assign(env, m.env); m.add('list-a', 'Yoghurt'); }
+  const server = await serve(env, Number(process.env.PORT || 8787));
   console.log(`Dogear on http://localhost:${server.address().port}`);
 }
