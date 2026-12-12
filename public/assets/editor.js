@@ -1362,7 +1362,7 @@ export function createEditor(root, opts) {
         { label: 'Open full size', icon: ICONS.open, onClick: () => window.open(fileUrl(b.file), '_blank', 'noopener') });
     }
     if (b.type === 'file' && b.file && one) items.push('-', { label: 'Replace', icon: ICONS.upload, onClick: () => pickFiles(b, '') });
-    if ((b.type === 'file' || b.type === 'image') && b.file && one) items.push({ label: 'Send as a Bone link', icon: ICONS.link || '🔗', onClick: () => sendWithBone(b) });
+    if ((b.type === 'file' || b.type === 'image') && b.file && one && opts.owner !== false) items.push({ label: 'Send as a Bone link', icon: ICONS.link || '🔗', onClick: () => sendWithBone(b) });
     if ((b.type === 'page' || b.type === 'link' || b.type === 'db') && one && b.page) items.push('-', { label: 'Open', icon: ICONS.open, onClick: () => openPage(b.page) });
     items.push('-',
       { label: 'Duplicate', icon: ICONS.copy, kbd: 'Ctrl+D', onClick: () => duplicate(ids) },

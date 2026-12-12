@@ -131,9 +131,11 @@ function spaceMenu(anchor) {
     { heading: 'Spaces' },
     ...store.spaces.map((sp) => ({ label: spaceLabel(sp), checked: sp.id === store.space, onClick: () => { store.setSpace(sp.id); go('/'); } })),
     '-',
+    cur && cur.kind !== 'personal' ? { label: cur.role === 'owner' ? 'People and sharing…' : 'People…', icon: '👥', onClick: () => peopleDialog(cur) } : null,
     { label: 'New shared space…', icon: ICONS.plus, onClick: newSpace },
     cur && cur.kind !== 'personal' && cur.role === 'owner' ? { label: 'Rename this space…', icon: '✎', onClick: () => renameSpace(cur) } : null,
     cur && cur.kind !== 'personal' && cur.role === 'owner' ? { label: 'Change its icon…', icon: '🙂', onClick: () => emojiPicker(anchor, (em) => store.updateSpace(cur.id, { icon: em }).catch((err) => toast(err.message))) } : null,
+    cur && cur.kind !== 'personal' && cur.role !== 'owner' ? { label: 'Leave this space…', icon: '↩', danger: true, onClick: () => leaveSpace(cur) } : null,
     cur && cur.kind !== 'personal' && cur.role === 'owner' ? { label: 'Delete this space…', icon: ICONS.trash, danger: true, onClick: () => deleteSpace(cur) } : null,
   ]);
 }
@@ -158,6 +160,67 @@ async function deleteSpace(sp) {
   if (!(await confirmDialog(`Delete "${sp.name}"?`, 'Only an empty space can be deleted. Move its pages and task projects to another space first. Pages in its trash are deleted for good.', { ok: 'Delete', danger: true }))) return;
   try { await store.deleteSpace(sp.id); toast('Space deleted'); go('/'); }
   catch (err) { toast(err.code === 'not_empty' ? 'Move or delete its pages, projects and tasks first' : `Not deleted: ${err.message}`); }
+}
+
+const ROLE_INFO = { viewer: 'Can view', editor: 'Can edit', owner: 'Owner (can edit and share)' };
+const roleSelect = (name, value) => `<select name="${name}">${Object.entries(ROLE_INFO).map(([r, t]) => `<option value="${r}"${r === value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+
+// Who is in a shared space; owners invite people, change roles and remove people here.
+async function peopleDialog(sp) {
+  const d = h(`<dialog class="de-dialog de-people"><form method="dialog"><h2>People in ${esc(sp.name)}</h2>
+    <div class="de-people-list muted">Loading…</div>
+    <div class="de-people-invite" hidden>
+      <h3>Invite someone</h3>
+      <div class="de-people-row"><label class="field">Email<input name="email" type="email" autocomplete="off" placeholder="name@example.com"></label>
+      <label class="field">Name (optional)<input name="name" autocomplete="off"></label>
+      <label class="field">Access${roleSelect('role', 'editor')}</label></div>
+      <p class="muted small">They sign in to Dogear with that email. Each person keeps their own private pages; only this space is shared.</p>
+      <p><button type="button" class="btn primary" data-invite>Invite</button></p>
+    </div>
+    <div class="de-dialog-actions"><button class="btn" value="done">Done</button></div></form></dialog>`);
+  document.body.append(d);
+  d.addEventListener('close', () => d.remove());
+  d.showModal();
+  const list = $('.de-people-list', d);
+  const render = async () => {
+    let data;
+    try { data = await store.members(sp.id); } catch (err) { list.textContent = err.code === 'offline' ? 'People can be seen when you are online.' : `Could not load people: ${err.message}`; return; }
+    if (!data.available) { list.textContent = 'Sharing with other people is not set up for this Dogear yet.'; return; }
+    $('.de-people-invite', d).hidden = !data.canManage;
+    list.classList.remove('muted');
+    const ownerLine = `<li><span><b>Owner of this Dogear</b></span><span class="muted">Owner</span></li>`;
+    list.innerHTML = `<ul class="de-people-ul">${ownerLine}${data.members.map((m) => `<li data-user="${esc(m.userId)}">
+      <span><b>${esc(m.name || m.email)}</b>${m.name ? ` <span class="muted">${esc(m.email)}</span>` : ''}${m.userId === data.you ? ' <span class="muted">(you)</span>' : ''}${m.status === 'paused' ? ' <span class="muted">(paused)</span>' : ''}</span>
+      ${data.canManage ? `${roleSelect('r', m.role)}<button type="button" class="icon-btn" data-remove aria-label="Remove ${esc(m.email)}">${ICONS.trash}</button>` : `<span class="muted">${esc(ROLE_INFO[m.role] || m.role)}</span>`}
+    </li>`).join('')}</ul>${data.members.length ? '' : '<p class="muted">Nobody else is in this space yet.</p>'}`;
+    for (const li of list.querySelectorAll('li[data-user]')) {
+      const uid = li.dataset.user;
+      const sel = li.querySelector('select');
+      if (sel) sel.onchange = () => store.setMemberRole(sp.id, uid, sel.value).then(() => toast('Role changed'), (err) => { toast(`Not changed: ${err.message}`); render(); });
+      const rm = li.querySelector('[data-remove]');
+      if (rm) rm.onclick = async () => {
+        if (!(await confirmDialog('Remove from this space?', 'They lose access to this space at once (within a minute on open pages). Their private pages are not touched.', { ok: 'Remove', danger: true }))) return;
+        store.removeMember(sp.id, uid).then(() => { toast('Removed'); render(); }, (err) => toast(`Not removed: ${err.message}`));
+      };
+    }
+  };
+  $('[data-invite]', d).onclick = async () => {
+    const f = $('form', d);
+    const email = f.email.value.trim();
+    if (!email) { f.email.focus(); return; }
+    try {
+      await store.invite(sp.id, { email, name: f.name.value.trim(), role: f.role.value });
+      toast(`Invited ${email}`);
+      f.email.value = ''; f.name.value = '';
+      render();
+    } catch (err) { toast(`Not invited: ${err.message}`); }
+  };
+  render();
+}
+
+async function leaveSpace(sp) {
+  if (!(await confirmDialog(`Leave "${sp.name}"?`, 'Its pages disappear from your Dogear. An owner of the space can invite you again.', { ok: 'Leave', danger: true }))) return;
+  try { await store.leaveSpace(sp.id); toast('You left the space'); go('/'); } catch (err) { toast(`Not left: ${err.message}`); }
 }
 
 function moveToSpaceMenu(anchor, p) {
@@ -564,8 +627,17 @@ async function showPage(id) {
   }
   if (!current || current.id !== id) return;
   body.innerHTML = '';
+  // Viewers of a shared space read the page; nothing they type could be saved.
+  if (!store.canEdit(store.spaceOf(p))) {
+    titleEl.contentEditable = 'false';
+    body.innerHTML = `<p class="muted small">You can view this space, not change it.</p><div class="rb-doc">${renderReadOnly(entry.content, { lookup, fileUrl })}</div>`;
+    markActive();
+    renderSide();
+    return;
+  }
   const editor = createEditor(body, {
     lookup,
+    owner: store.isOwner,
     findPage: (q, n) => findPages(q, n),
     onChange: (blocks) => { store.update(id, { content: blocks }); },
     openPage: (pid, o) => openPage(pid, o),
@@ -684,7 +756,7 @@ function shareDialog(p, anchor) {
     </div>
     <p class="muted small">Good for shopping lists: people open the list link on their phone with no sign-in. Only this page is shared, not the pages inside it. Turning a link off stops it at once.</p>
     ${isDb ? '<p class="muted small">Databases can\'t be shared yet. Share a row instead.</p>' : ''}
-    <hr><button type="button" class="btn small" data-yap>Copy to a Park Yap pad</button> <span class="muted small">to write it with others live</span></div>`);
+    ${store.isOwner ? '<hr><button type="button" class="btn small" data-yap>Copy to a Park Yap pad</button> <span class="muted small">to write it with others live</span>' : ''}</div>`);
   const modes = { share: { key: 'share_key', path: '/share/#' }, edit: { key: 'edit_key', path: '/list/#' } };
   const fill = () => {
     const cur = store.get(p.id);
@@ -928,8 +1000,8 @@ function showSettings() {
       <nav class="de-tabs" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" data-pane-btn="general">General</button>
         <button type="button" role="tab" data-pane-btn="transfer">Import and export</button>
-        ${IN_APP ? '' : '<button type="button" role="tab" data-pane-btn="connect">Devices and API keys</button>'}
-        <button type="button" role="tab" data-pane-btn="storage">Storage</button>
+        ${IN_APP || !store.isOwner ? '' : '<button type="button" role="tab" data-pane-btn="connect">Devices and API keys</button>'}
+        ${store.isOwner ? '<button type="button" role="tab" data-pane-btn="storage">Storage</button>' : ''}
       </nav>
 
       <div data-pane="general" role="tabpanel">
@@ -940,7 +1012,7 @@ function showSettings() {
       <section class="de-card"><h2>Offline</h2>
         <label class="de-switch"><input type="checkbox" data-set="offline"><span>Keep every page on this device, so all of them open offline</span></label>
         <p class="muted small" data-offline-status></p></section>
-      <section class="de-card" data-reminders ${IN_APP ? 'hidden' : ''}><h2>Reminders</h2><p class="muted small">Tasks with a time send a notification at that time to each device where reminders are on.</p>
+      <section class="de-card" data-reminders ${IN_APP || !store.isOwner ? 'hidden' : ''}><h2>Reminders</h2><p class="muted small">Tasks with a time send a notification at that time to each device where reminders are on.</p>
         <p class="small" data-push-status></p>
         <div class="de-row"><button type="button" class="btn" data-act="push-on">Turn on reminders on this device</button>
         <button type="button" class="btn" data-act="push-off" hidden>Turn off on this device</button>
@@ -953,11 +1025,11 @@ function showSettings() {
         <ul class="de-choices">
           <li><div><strong>Files</strong><p class="muted small">Markdown, CSV (becomes a database), a .zip of those (folders become nested pages) or a Dogear backup. They go under a new "Imported" page.</p></div>
             <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button></li>
-          <li><div><strong>Vikunja tasks</strong><p class="muted small">The zip from Vikunja's "Export your data". Importing it again updates those tasks instead of copying them.</p>
+          <li ${store.isOwner ? '' : 'hidden'}><div><strong>Vikunja tasks</strong><p class="muted small">The zip from Vikunja's "Export your data". Importing it again updates those tasks instead of copying them.</p>
             <label class="de-switch inline small"><input type="checkbox" checked data-vk-done><span>Include finished tasks</span></label></div>
             <button type="button" class="btn" data-act="import-vikunja">${ICONS.import} Choose zip…</button>
             <input type="file" accept=".zip,.json,application/zip,application/json" data-vk-file hidden></li>
-          <li><div><strong>Leash board</strong><p class="muted small">A board from Park becomes a database with a board view.</p></div>
+          <li ${store.isOwner ? '' : 'hidden'}><div><strong>Leash board</strong><p class="muted small">A board from Park becomes a database with a board view.</p></div>
             <button type="button" class="btn" data-act="import-leash">${ICONS.board} Pick a board…</button></li>
         </ul></section>
       <section class="de-card"><h2>Export</h2><p class="muted small">Everything as a .zip: one Markdown file per page, a CSV per database, your pictures and files, and a full backup that Import can read back.</p>
@@ -1044,7 +1116,7 @@ GET  /projects</pre></details></section>
     catch (err) { toast(`Export failed: ${err.message}`); }
     b.disabled = false;
   });
-  if (!IN_APP) { loadDevices(); loadKeys(); setupReminders(); }
+  if (!IN_APP && store.isOwner) { loadDevices(); loadKeys(); setupReminders(); }
   markActive();
 }
 

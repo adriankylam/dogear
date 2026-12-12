@@ -95,6 +95,7 @@ class Store extends EventTarget {
     // Spaces: this person's private one plus shared ones. `space` is the one the sidebar shows.
     this.spaces = [];
     this.personal = null;
+    this.user = null; // { id, owner }: the owner of this Dogear, or someone invited to a space
     this.space = localStorage.getItem('dogear:space') || null;
   }
 
@@ -105,7 +106,7 @@ class Store extends EventTarget {
     if (saved && Array.isArray(saved.pages)) {
       for (const p of saved.pages) this.pages.set(p.id, p);
       this.since = saved.since || 0;
-      if (Array.isArray(saved.spaces)) { this.spaces = saved.spaces; this.personal = saved.personal || null; }
+      if (Array.isArray(saved.spaces)) { this.spaces = saved.spaces; this.personal = saved.personal || null; this.user = saved.user || null; }
     }
     this.fixSpace();
     this.outbox = (await kvGet('outbox')) || [];
@@ -121,7 +122,7 @@ class Store extends EventTarget {
 
   saveTree() {
     clearTimeout(this._saveT);
-    this._saveT = setTimeout(() => kvSet('tree', { since: this.since, pages: [...this.pages.values()], spaces: this.spaces, personal: this.personal }), 300);
+    this._saveT = setTimeout(() => kvSet('tree', { since: this.since, pages: [...this.pages.values()], spaces: this.spaces, personal: this.personal, user: this.user }), 300);
   }
   saveOutbox() { return kvSet('outbox', this.outbox); }
 
@@ -148,7 +149,7 @@ class Store extends EventTarget {
         for (const id of data.gone) { this.pages.delete(id); this.contents.delete(id); }
         this.since = data.now;
         this.totals = data.totals; this.limits = data.limits;
-        if (Array.isArray(data.spaces)) { this.spaces = data.spaces; this.personal = data.personal; this.fixSpace(); }
+        if (Array.isArray(data.spaces)) { this.spaces = data.spaces; this.personal = data.personal; this.user = data.user || null; this.fixSpace(); }
         this.lastSync = Date.now();
         this.saveTree();
         this.emit('tree', { changed: data.pages.map((p) => p.id), gone: data.gone });
@@ -372,6 +373,22 @@ class Store extends EventTarget {
     this.emit('tree', {});
     return data.space;
   }
+  // People in a shared space (their roles are kept by the shared sign-in, Collar).
+  members(id) { return api('GET', `/api/v1/spaces/${id}/members`); }
+  invite(id, fields) { return api('POST', `/api/v1/spaces/${id}/members`, fields); }
+  setMemberRole(id, userId, role) { return api('PATCH', `/api/v1/spaces/${id}/members/${userId}`, { role }); }
+  removeMember(id, userId) { return api('DELETE', `/api/v1/spaces/${id}/members/${userId}`); }
+  // Leaving a space: it and its pages drop out of this person's copy.
+  async leaveSpace(id) {
+    await this.removeMember(id, this.user.id);
+    this.spaces = this.spaces.filter((s) => s.id !== id);
+    for (const p of [...this.pages.values()]) if (p.space_id === id) { this.pages.delete(p.id); this.contents.delete(p.id); }
+    this.fixSpace();
+    this.saveTree();
+    this.emit('tree', {});
+  }
+  get isOwner() { return !this.user || this.user.owner !== false; }
+
   async deleteSpace(id) {
     await api('DELETE', `/api/v1/spaces/${id}`);
     this.spaces = this.spaces.filter((s) => s.id !== id);

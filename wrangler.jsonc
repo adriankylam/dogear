@@ -42,7 +42,10 @@
   // Park (Yap pads, Leash import, Bone links) over RPC: Park's ParkDogear entrypoint.
   // Park must have that entrypoint deployed first (park PR "Add a Dogear entrypoint").
   // Kennel's cost guard (src/lib/guard.js): pauses new uploads near a free limit. Fails open.
+  // Collar, the shared sign-in (users and roles for all apps): who besides the owner may use
+  // Dogear, and their role in each shared space (scope = space id).
   "services": [
+    { "binding": "COLLAR", "service": "collar", "entrypoint": "CollarApp", "props": { "app": "dogear" } },
     { "binding": "PARK", "service": "park", "entrypoint": "ParkDogear" },
     { "binding": "GUARD", "service": "kennel", "entrypoint": "KennelGuard" }
   ],
