@@ -29,6 +29,8 @@
   // Per-person API limit (autosave sends a save every couple of seconds while typing) and a
   // per-visitor limit for shared pages. Namespace ids are unique across Adrian's apps
   // (46xx = Dogear; Paws is 44xx).
+  // Time spent per person (src/lib/timespent.js), read by Kennel. Created on first write.
+  "analytics_engine_datasets": [{ "binding": "TIME", "dataset": "app_time" }],
   "ratelimits": [
     { "name": "API_LIMIT", "namespace_id": "4601", "simple": { "limit": 600, "period": 60 } },
     { "name": "PUBLIC_LIMIT", "namespace_id": "4602", "simple": { "limit": 60, "period": 60 } }

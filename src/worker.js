@@ -13,6 +13,7 @@ import { ensureSchema } from './db.js';
 import { makeApi, publicApi } from './api.js';
 import { deviceFromRequest } from './devices.js';
 import { keyFromRequest } from './keys.js';
+import { recordTime } from './lib/timespent.js';
 
 const api = makeApi();
 // What an Access service token (Kennel, the dashboard) may read.
@@ -114,6 +115,7 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
     const { success } = await env.API_LIMIT.limit({ key: `api:${who}` });
     if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
   }
+  if (url.pathname === '/api/v1/time') return recordTime(request, env, 'dogear', who);
 
   const fail = await schemaOr500(env);
   if (fail) return fail;
@@ -123,7 +125,7 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
 
 // What invited people can use: their pages, tasks and spaces (all checked per space). The
 // rest (devices, API keys, imports, reminders, Park and Bone, health) stays the owner's.
-const MEMBER_PATHS = /^\/api\/v1\/(tree|pages(\/.*)?|contents|search|files(\/[^/]+)?|trash\/empty|history\/[^/]+|spaces(\/.*)?|tasks(\/batch)?|export|devices(\/[^/]+)?|quick\/.*)$/;
+const MEMBER_PATHS = /^\/api\/v1\/(time|tree|pages(\/.*)?|contents|search|files(\/[^/]+)?|trash\/empty|history\/[^/]+|spaces(\/.*)?|tasks(\/batch)?|export|devices(\/[^/]+)?|quick\/.*)$/;
 
 const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
 
