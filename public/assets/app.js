@@ -857,55 +857,94 @@ function showSettings() {
   const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
   const mb = (n) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)} MB`;
   main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb current">${ICONS.settings} Settings</span></nav></div>
-    <div class="de-panel">
+    <div class="de-panel de-settings">
       <h1>Settings</h1>
-      <section><h2>Reading and writing</h2><p class="muted small">Saved on this device.</p>
+      <nav class="de-tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" role="tab" data-pane-btn="general">General</button>
+        <button type="button" role="tab" data-pane-btn="transfer">Import and export</button>
+        ${IN_APP ? '' : '<button type="button" role="tab" data-pane-btn="connect">Devices and API keys</button>'}
+        <button type="button" role="tab" data-pane-btn="storage">Storage</button>
+      </nav>
+
+      <div data-pane="general" role="tabpanel">
+      <section class="de-card"><h2>Appearance</h2><p class="muted small">Saved on this device. For light or dark, use the theme button in the apps menu (top right).</p>
         <label class="field">Font<select data-set="font"><option value="sans">Sans serif</option><option value="serif">Serif</option><option value="mono">Monospace</option></select></label>
         <label class="de-switch"><input type="checkbox" data-set="wide"><span>Full width pages</span></label>
-        <label class="de-switch"><input type="checkbox" data-set="small"><span>Smaller text</span></label>
+        <label class="de-switch"><input type="checkbox" data-set="small"><span>Smaller text</span></label></section>
+      <section class="de-card"><h2>Offline</h2>
         <label class="de-switch"><input type="checkbox" data-set="offline"><span>Keep every page on this device, so all of them open offline</span></label>
-        <p class="muted small" data-offline-status></p>
-        <p class="muted small">Light or dark: use the theme button in the apps menu (top right).</p></section>
-      <section><h2>Import</h2><p class="muted small">Markdown (.md, .txt), CSV (.csv becomes a database), a .zip of those (folders become nested pages), or a Dogear backup (.json). Imported pages go under a new "Imported" page.</p>
-        <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button>
-        <button type="button" class="btn" data-act="import-leash">${ICONS.board} Import a Leash board…</button>
-        <button type="button" class="btn" data-act="import-vikunja">${ICONS.import} Import tasks from Vikunja…</button>
-        <label class="de-switch inline"><input type="checkbox" checked data-vk-done><span>Include finished tasks</span></label>
-        <input type="file" accept=".zip,.json,application/zip,application/json" data-vk-file hidden>
-        <p class="muted small">Use the zip from Vikunja's Settings, "Export your data". Projects, due dates, repeats, priorities, labels and descriptions come across. Importing the same export again updates those tasks rather than copying them.</p></section>
-      <section><h2>Export</h2><p class="muted small">Everything as a .zip: one Markdown file per page in folders, a CSV per database, your pictures and files, and a full backup (dogear-backup.json) that Import can read back.</p>
-        <button type="button" class="btn" data-act="export">${ICONS.export} Export everything</button> <label class="de-switch inline"><input type="checkbox" checked data-files><span>Include pictures and files</span></label></section>
-      <section><h2>Storage</h2>${t && lim ? `
-        <div class="de-meter"><span>Pages</span><meter min="0" max="100" low="70" high="90" value="${pct(t.pages, lim.pages)}"></meter><span>${t.pages.toLocaleString()} of ${lim.pages.toLocaleString()}</span></div>
-        <div class="de-meter"><span>Text</span><meter min="0" max="100" low="70" high="90" value="${pct(t.bytes, lim.totalBytes)}"></meter><span>${mb(t.bytes)} of ${mb(lim.totalBytes)}</span></div>
-        <div class="de-meter"><span>Files</span><meter min="0" max="100" low="70" high="90" value="${pct(t.file_bytes, lim.totalFileBytes)}"></meter><span>${mb(t.file_bytes)} of ${(lim.totalFileBytes / 1024 ** 3).toFixed(0)} GB · ${t.files} files</span></div>` : '<p class="muted">Connect to see storage.</p>'}
-        <p class="muted small">Waiting to sync: ${store.pendingCount()} change(s). Last synced ${store.lastSync ? relTime(store.lastSync) : 'not yet'}.</p></section>
-      <section data-reminders ${IN_APP ? 'hidden' : ''}><h2>Reminders</h2><p class="muted small">Tasks with a time send a notification at that time to each device where reminders are on.</p>
+        <p class="muted small" data-offline-status></p></section>
+      <section class="de-card" data-reminders ${IN_APP ? 'hidden' : ''}><h2>Reminders</h2><p class="muted small">Tasks with a time send a notification at that time to each device where reminders are on.</p>
         <p class="small" data-push-status></p>
-        <button type="button" class="btn" data-act="push-on">Turn on reminders on this device</button>
+        <div class="de-row"><button type="button" class="btn" data-act="push-on">Turn on reminders on this device</button>
         <button type="button" class="btn" data-act="push-off" hidden>Turn off on this device</button>
-        <button type="button" class="btn ghost" data-act="push-test" hidden>Send a test</button></section>
-      <section data-devices ${IN_APP ? 'hidden' : ''}><h2>iPhone and iPad</h2><p class="muted small">Link the Dogear app on a phone or tablet. Each device gets its own key, so removing one signs only that device out.</p>
+        <button type="button" class="btn ghost" data-act="push-test" hidden>Send a test</button></div></section>
+      <section class="de-card"><h2>Keyboard</h2><p class="muted small">Press <kbd>?</kbd> anywhere for every shortcut. The essentials: <kbd>Ctrl</kbd>+<kbd>K</kbd> find, <kbd>Alt</kbd>+<kbd>N</kbd> new page, <kbd>/</kbd> in a block for the block menu, <kbd>[[</kbd> to link a page.</p></section>
+      </div>
+
+      <div data-pane="transfer" role="tabpanel" hidden>
+      <section class="de-card"><h2>Import</h2>
+        <ul class="de-choices">
+          <li><div><strong>Files</strong><p class="muted small">Markdown, CSV (becomes a database), a .zip of those (folders become nested pages) or a Dogear backup. They go under a new "Imported" page.</p></div>
+            <button type="button" class="btn" data-act="import">${ICONS.import} Choose files…</button></li>
+          <li><div><strong>Vikunja tasks</strong><p class="muted small">The zip from Vikunja's "Export your data". Importing it again updates those tasks instead of copying them.</p>
+            <label class="de-switch inline small"><input type="checkbox" checked data-vk-done><span>Include finished tasks</span></label></div>
+            <button type="button" class="btn" data-act="import-vikunja">${ICONS.import} Choose zip…</button>
+            <input type="file" accept=".zip,.json,application/zip,application/json" data-vk-file hidden></li>
+          <li><div><strong>Leash board</strong><p class="muted small">A board from Park becomes a database with a board view.</p></div>
+            <button type="button" class="btn" data-act="import-leash">${ICONS.board} Pick a board…</button></li>
+        </ul></section>
+      <section class="de-card"><h2>Export</h2><p class="muted small">Everything as a .zip: one Markdown file per page, a CSV per database, your pictures and files, and a full backup that Import can read back.</p>
+        <div class="de-row"><button type="button" class="btn" data-act="export">${ICONS.export} Export everything</button> <label class="de-switch inline"><input type="checkbox" checked data-files><span>Include pictures and files</span></label></div></section>
+      </div>
+
+      <div data-pane="connect" role="tabpanel" hidden>
+      <section class="de-card" data-devices ${IN_APP ? 'hidden' : ''}><h2>iPhone and iPad</h2><p class="muted small">Link the Dogear app on a phone or tablet. Each device gets its own key, so removing one signs only that device out.</p>
         <ul class="de-devices"></ul>
         <button type="button" class="btn" data-act="link-device">${ICONS.plus} Link a device…</button></section>
-      <section data-keys ${IN_APP ? 'hidden' : ''}><h2>API keys</h2><p class="muted small">For Shortcuts, Zapier, IFTTT, n8n or your own scripts. A key can add, list and tick off tasks (nothing else) at <code>${esc(location.origin)}/api/ext/v1</code>. Send it as <code>Authorization: Bearer dgk_…</code>.</p>
+      <section class="de-card" data-keys ${IN_APP ? 'hidden' : ''}><h2>API keys</h2><p class="muted small">For Shortcuts, Zapier, IFTTT, n8n or your own scripts. A key can only add, list and tick off tasks.</p>
         <ul class="de-devices de-keys"></ul>
         <button type="button" class="btn" data-act="new-key">${ICONS.plus} Make an API key…</button>
-        <details class="small"><summary>How to use it</summary><pre class="de-api-help">GET  /api/ext/v1/tasks?view=today      today and overdue
-GET  /api/ext/v1/tasks?view=upcoming   the next 7 days
+        <details class="small de-api-more"><summary>How to use a key</summary><p class="muted">Address <code>${esc(location.origin)}/api/ext/v1</code>, header <code>Authorization: Bearer dgk_…</code></p><pre class="de-api-help">GET  /tasks?view=today      today and overdue
+GET  /tasks?view=upcoming   the next 7 days
      (also view=overdue, inbox, open; &amp;project=Home; &amp;tz=Australia/Melbourne)
-POST /api/ext/v1/tasks                 {"text": "Buy milk tomorrow 5pm #Home @shops p1"}
+POST /tasks                 {"text": "Buy milk tomorrow 5pm #Home @shops p1"}
      or {"title": "…", "due": "2026-12-24", "time": "09:00", "project": "Home"}
-POST /api/ext/v1/tasks/ID/complete     tick off (a repeating task moves on)
-POST /api/ext/v1/tasks/ID/reopen
-GET  /api/ext/v1/projects</pre></details></section>
-      <section><h2>Keyboard</h2><p class="muted small">Press <kbd>?</kbd> anywhere for every shortcut. The essentials: <kbd>Ctrl</kbd>+<kbd>K</kbd> find, <kbd>Alt</kbd>+<kbd>N</kbd> new page, <kbd>/</kbd> in a block for the block menu, <kbd>[[</kbd> to link a page.</p></section>
+POST /tasks/ID/complete     tick off (a repeating task moves on)
+POST /tasks/ID/reopen
+GET  /projects</pre></details></section>
+      </div>
+
+      <div data-pane="storage" role="tabpanel" hidden>
+      <section class="de-card"><h2>Storage</h2>${t && lim ? `
+        <div class="de-meter"><span>Pages</span><meter min="0" max="100" low="70" high="90" value="${pct(t.pages, lim.pages)}"></meter><span>${t.pages.toLocaleString()} of ${lim.pages.toLocaleString()}</span></div>
+        <div class="de-meter"><span>Text</span><meter min="0" max="100" low="70" high="90" value="${pct(t.bytes, lim.totalBytes)}"></meter><span>${mb(t.bytes)} of ${mb(lim.totalBytes)}</span></div>
+        <div class="de-meter"><span>Files</span><meter min="0" max="100" low="70" high="90" value="${pct(t.file_bytes, lim.totalFileBytes)}"></meter><span>${mb(t.file_bytes)} of ${(lim.totalFileBytes / 1024 ** 3).toFixed(0)} GB · ${t.files} files</span></div>` : '<p class="muted">Connect to see storage.</p>'}</section>
+      <section class="de-card"><h2>Sync</h2><p class="muted small">Waiting to sync: ${store.pendingCount()} change(s). Last synced ${store.lastSync ? relTime(store.lastSync) : 'not yet'}.</p></section>
+      </div>
     </div>`;
   $('[data-set="font"]', main).value = settings.font;
   $('[data-set="wide"]', main).checked = settings.wide;
   $('[data-set="small"]', main).checked = settings.small;
   $('[data-set="offline"]', main).checked = !!settings.offline;
   showOfflineStatus();
+  // Tabs: the last one used opens again.
+  const tabBtns = [...main.querySelectorAll('[data-pane-btn]')];
+  const pick = (name) => {
+    if (!tabBtns.some((b) => b.dataset.paneBtn === name)) name = 'general';
+    main.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== name; });
+    tabBtns.forEach((b) => { b.setAttribute('aria-selected', String(b.dataset.paneBtn === name)); b.tabIndex = b.dataset.paneBtn === name ? 0 : -1; });
+    sessionStorage.setItem('dogear:settings-tab', name);
+  };
+  const tabs = $('.de-tabs', main);
+  tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-pane-btn]'); if (b) pick(b.dataset.paneBtn); });
+  tabs.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const i = tabBtns.indexOf(document.activeElement);
+    const next = tabBtns[(i + (e.key === 'ArrowRight' ? 1 : tabBtns.length - 1)) % tabBtns.length];
+    pick(next.dataset.paneBtn); next.focus();
+  });
+  pick(sessionStorage.getItem('dogear:settings-tab') || 'general');
   $('.de-panel', main).addEventListener('change', (e) => {
     const k = e.target.dataset.set;
     if (!k) return;
