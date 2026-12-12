@@ -119,6 +119,47 @@ export const MIGRATIONS = [
       created_at INTEGER NOT NULL, last_used_at INTEGER)`,
     `CREATE INDEX IF NOT EXISTS tasks_open_due ON tasks(due) WHERE done_at IS NULL`,
   ],
+  // 7: spaces. Every page, project and task belongs to one space: each person's private space,
+  // or a shared one (Family, Shopping...). Who may use a space comes from src/roles.js (one
+  // owner for now; the shared sign-in service later). Existing rows land in the owner's
+  // private space through the column default; new rows always name their space.
+  [
+    `CREATE TABLE IF NOT EXISTS spaces (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT,
+      kind TEXT NOT NULL DEFAULT 'shared', owner_user TEXT NOT NULL, pos TEXT NOT NULL DEFAULT 'm',
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `INSERT OR IGNORE INTO spaces (id, name, kind, owner_user, pos, created_at, updated_at)
+      VALUES ('personal-owner', 'Private', 'personal', 'owner', 'U',
+        CAST(strftime('%s', 'now') AS INTEGER) * 1000, CAST(strftime('%s', 'now') AS INTEGER) * 1000)`,
+    `ALTER TABLE pages ADD COLUMN space_id TEXT NOT NULL DEFAULT 'personal-owner'`,
+    `CREATE INDEX IF NOT EXISTS pages_space ON pages(space_id, updated_at)`,
+    `ALTER TABLE projects ADD COLUMN space_id TEXT NOT NULL DEFAULT 'personal-owner'`,
+    `CREATE INDEX IF NOT EXISTS projects_space ON projects(space_id, updated_at)`,
+    `ALTER TABLE tasks ADD COLUMN space_id TEXT NOT NULL DEFAULT 'personal-owner'`,
+    `ALTER TABLE tasks ADD COLUMN assignee TEXT`,
+    `CREATE INDEX IF NOT EXISTS tasks_space ON tasks(space_id, updated_at)`,
+    `CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id) WHERE project_id IS NOT NULL`,
+    // Deleted-for-good markers say whose space they were in (older ones have none: everyone).
+    `ALTER TABLE gone ADD COLUMN space_id TEXT`,
+    `ALTER TABLE history ADD COLUMN user_id TEXT`,
+    `ALTER TABLE devices ADD COLUMN user_id TEXT NOT NULL DEFAULT 'owner'`,
+    `ALTER TABLE api_keys ADD COLUMN user_id TEXT NOT NULL DEFAULT 'owner'`,
+    `ALTER TABLE push_subs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'owner'`,
+    // A page inside another page is always in its parent's space; a task in a project is in
+    // the project's space. Kept here so every way in (import, Park, quick add) follows it.
+    `CREATE TRIGGER IF NOT EXISTS pages_space_ai AFTER INSERT ON pages
+      WHEN new.parent_id IS NOT NULL AND EXISTS (SELECT 1 FROM pages WHERE id = new.parent_id AND space_id <> new.space_id) BEGIN
+      UPDATE pages SET space_id = (SELECT space_id FROM pages WHERE id = new.parent_id) WHERE id = new.id; END`,
+    `CREATE TRIGGER IF NOT EXISTS tasks_space_ai AFTER INSERT ON tasks
+      WHEN new.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects WHERE id = new.project_id AND space_id <> new.space_id) BEGIN
+      UPDATE tasks SET space_id = (SELECT space_id FROM projects WHERE id = new.project_id) WHERE id = new.id; END`,
+    `CREATE TRIGGER IF NOT EXISTS tasks_space_au AFTER UPDATE OF project_id ON tasks
+      WHEN new.project_id IS NOT NULL AND EXISTS (SELECT 1 FROM projects WHERE id = new.project_id AND space_id <> new.space_id) BEGIN
+      UPDATE tasks SET space_id = (SELECT space_id FROM projects WHERE id = new.project_id) WHERE id = new.id; END`,
+    `CREATE TRIGGER IF NOT EXISTS projects_space_au AFTER UPDATE OF space_id ON projects
+      WHEN new.space_id <> old.space_id BEGIN
+      UPDATE tasks SET space_id = new.space_id, updated_at = new.updated_at WHERE project_id = new.id; END`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once

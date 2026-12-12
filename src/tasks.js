@@ -4,6 +4,7 @@
 // Completing a repeating task moves its date on (the page works out the next date).
 
 import { json, error } from './lib/http.js';
+import { access, inSpaces } from './roles.js';
 
 export const TASK_LIMITS = { tasks: 20000, projects: 300, batch: 200, title: 1000, notes: 20000, labels: 20 };
 const ID = /^[A-Za-z0-9_-]{8,40}$/;
@@ -14,7 +15,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const REPEAT = /^every (\d{1,3} )?(day|week|month|year)s?$|^every weekday$|^every ((mon|tue|wed|thu|fri|sat|sun),?)+$/;
 const COLORS = new Set(['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
 
-const TASK_COLS = 'id, project_id, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, remind_at, created_at, updated_at';
+const TASK_COLS = 'id, space_id, assignee, project_id, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, remind_at, created_at, updated_at';
 
 function taskOut(r) {
   let labels = [];
@@ -67,9 +68,10 @@ export function cleanProject(p, now) {
   };
 }
 
-function upsert(db, table, row) {
+// keep: columns set only when the row is new (an update leaves them as they are).
+function upsert(db, table, row, keep = []) {
   const cols = Object.keys(row);
-  const updates = cols.filter((c) => c !== 'id' && c !== 'created_at').map((c) => `${c} = excluded.${c}`).join(', ');
+  const updates = cols.filter((c) => c !== 'id' && c !== 'created_at' && !keep.includes(c)).map((c) => `${c} = excluded.${c}`).join(', ');
   return db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
     ON CONFLICT(id) DO UPDATE SET ${updates}`).bind(...cols.map((c) => row[c]));
 }
@@ -79,15 +81,16 @@ export const taskRoutes = {
     const db = env.DB;
     const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
     const t = Date.now();
+    const S = inSpaces('space_id', (await access(env, ctx)).ids);
     const [tasks, projects, gone] = since
       ? await Promise.all([
-        db.prepare(`SELECT ${TASK_COLS} FROM tasks WHERE updated_at >= ?`).bind(since - 2000).all(),
-        db.prepare('SELECT * FROM projects WHERE updated_at >= ?').bind(since - 2000).all(),
-        db.prepare('SELECT id FROM gone WHERE at >= ?').bind(since - 2000).all(),
+        db.prepare(`SELECT ${TASK_COLS} FROM tasks WHERE ${S.sql} AND updated_at >= ?`).bind(...S.binds, since - 2000).all(),
+        db.prepare(`SELECT * FROM projects WHERE ${S.sql} AND updated_at >= ?`).bind(...S.binds, since - 2000).all(),
+        db.prepare(`SELECT id FROM gone WHERE at >= ? AND (space_id IS NULL OR ${S.sql})`).bind(since - 2000, ...S.binds).all(),
       ])
       : await Promise.all([
-        db.prepare(`SELECT ${TASK_COLS} FROM tasks`).all(),
-        db.prepare('SELECT * FROM projects').all(),
+        db.prepare(`SELECT ${TASK_COLS} FROM tasks WHERE ${S.sql}`).bind(...S.binds).all(),
+        db.prepare(`SELECT * FROM projects WHERE ${S.sql}`).bind(...S.binds).all(),
         Promise.resolve({ results: [] }),
       ]);
     return json({ now: t, full: !since, tasks: tasks.results.map(taskOut), projects: projects.results, gone: gone.results.map((r) => r.id) });
@@ -105,18 +108,48 @@ export const taskRoutes = {
     if (tasks.length + projects.length + del.length + delProjects.length > TASK_LIMITS.batch) return error(400, 'bad_request', `At most ${TASK_LIMITS.batch} changes at a time`);
     if ([...del, ...delProjects].some((id) => !ID.test(id))) return error(400, 'bad_request', 'An id to delete is not valid');
     const t = Date.now();
+    const a = await access(env, ctx);
+    // Every task and project touched must be in a space this person can edit: the ones saved
+    // already (by their current space), and new ones (by their project, or their own private space).
+    const spaceOfProject = new Map();
+    const projectIds = [...new Set([...projects.map((p) => String(p.id)), ...tasks.map((x) => x && x.project_id).filter(Boolean).map(String), ...delProjects])];
+    for (let i = 0; i < projectIds.length; i += 90) {
+      const ids = projectIds.slice(i, i + 90);
+      const { results } = await db.prepare(`SELECT id, space_id FROM projects WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+      for (const r of results) spaceOfProject.set(r.id, r.space_id);
+    }
+    const taskIds = [...new Set([...tasks.map((x) => x && String(x.id)), ...del])].filter(Boolean);
+    const spaceOfTask = new Map();
+    for (let i = 0; i < taskIds.length; i += 90) {
+      const ids = taskIds.slice(i, i + 90);
+      const { results } = await db.prepare(`SELECT id, space_id FROM tasks WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+      for (const r of results) spaceOfTask.set(r.id, r.space_id);
+    }
+    const readOnly = () => error(403, 'read_only', 'You can view this space but not change it');
     const stmts = [];
     for (const p of projects) {
       const { row, err } = cleanProject(p, t);
       if (err) return error(400, 'bad_request', err);
-      stmts.push(upsert(db, 'projects', row));
+      const was = spaceOfProject.get(row.id);
+      const want = typeof p.space_id === 'string' && a.role(p.space_id) ? p.space_id : null;
+      if (was && !a.can(was, 'editor')) return readOnly();
+      row.space_id = want || was || a.personal;
+      if (!a.can(row.space_id, 'editor')) return readOnly();
+      spaceOfProject.set(row.id, row.space_id);
+      // A project moves space only when asked (the trigger takes its tasks along).
+      stmts.push(upsert(db, 'projects', row, want ? [] : ['space_id']));
     }
     const rows = [];
     for (const x of tasks) {
       const { row, err } = cleanTask(x, t);
       if (err) return error(400, 'bad_request', err);
+      const was = spaceOfTask.get(row.id);
+      if (was && !a.can(was, 'editor')) return readOnly();
+      const target = (row.project_id && spaceOfProject.get(row.project_id)) || was || a.personal;
+      if (!a.can(target, 'editor')) return readOnly();
+      row.space_id = target;
       rows.push(row);
-      stmts.push(upsert(db, 'tasks', row));
+      stmts.push(upsert(db, 'tasks', row, row.project_id ? ['space_id'] : []));
       if (x._restored) stmts.push(db.prepare('DELETE FROM gone WHERE id = ?').bind(row.id)); // brought back with Undo
     }
     if (rows.length) {
@@ -134,19 +167,24 @@ export const taskRoutes = {
       const known = await db.prepare(`SELECT COUNT(*) AS n FROM projects WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).first();
       if (have.n + ids.length - known.n > TASK_LIMITS.projects) return error(507, 'full', `You can have up to ${TASK_LIMITS.projects} projects`);
     }
+    const GONE = 'INSERT INTO gone (id, at, space_id) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at, space_id = excluded.space_id';
     for (const id of del) {
+      const sp = spaceOfTask.get(id);
+      if (sp && !a.can(sp, 'editor')) return readOnly();
       // A task and its subtasks (one level of nesting is enough for subtasks of subtasks: the page
       // sends every id it removes).
       stmts.push(db.prepare('DELETE FROM tasks WHERE id = ? OR parent_id = ?').bind(id, id));
-      stmts.push(db.prepare('INSERT INTO gone (id, at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at').bind(id, t));
+      stmts.push(db.prepare(GONE).bind(id, t, sp || null));
     }
     for (const id of delProjects) {
+      const sp = spaceOfProject.get(id);
+      if (sp && !a.can(sp, 'editor')) return readOnly();
       // Tasks in a deleted project are deleted too (the page asks first).
       const { results } = await db.prepare('SELECT id FROM tasks WHERE project_id = ?').bind(id).all();
-      for (const r of results) stmts.push(db.prepare('INSERT INTO gone (id, at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at').bind(r.id, t));
+      for (const r of results) stmts.push(db.prepare(GONE).bind(r.id, t, sp || null));
       stmts.push(db.prepare('DELETE FROM tasks WHERE project_id = ?').bind(id));
       stmts.push(db.prepare('DELETE FROM projects WHERE id = ?').bind(id));
-      stmts.push(db.prepare('INSERT INTO gone (id, at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at').bind(id, t));
+      stmts.push(db.prepare(GONE).bind(id, t, sp || null));
     }
     if (stmts.length) await db.batch(stmts);
     // Tell the reminder clock (a Durable Object) to look at its next alarm again.
