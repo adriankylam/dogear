@@ -10,6 +10,11 @@ struct PagesView: View {
     @State private var capturing = false
     @State private var problem: String?
     @State private var confirmUnlink = false
+    @State private var addingTask = false
+    @State private var showSettings = false
+    @State private var started = false
+    @ObservedObject private var actions = QuickActions.shared
+    @AppStorage(Prefs.start) private var start = StartScreen.pages.rawValue
 
     struct Node: Identifiable, Hashable {
         let page: PageSummary
@@ -83,12 +88,16 @@ struct PagesView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
-                        Button("Open the full editor") { path.append("") }
+                        Button { path.append("") } label: { Label("Open the full editor", systemImage: "doc.richtext") }
+                        Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                         Divider()
                         Button("Unlink this iPhone", role: .destructive) { confirmUnlink = true }
                     } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("More")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { addingTask = true } label: { Image(systemName: "checklist") }
+                        .accessibilityLabel("New task")
                     Button { capturing = true } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("New note")
                 }
@@ -105,6 +114,14 @@ struct PagesView: View {
                     if let id { path = [id] }
                 }
             }
+            .sheet(isPresented: $addingTask) {
+                AddTaskView { _ in addingTask = false }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView { route in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { path = [route] }
+                }
+            }
             .confirmationDialog("Unlink this iPhone?", isPresented: $confirmUnlink, titleVisibility: .visible) {
                 Button("Unlink", role: .destructive) { session.signOut() }
             } message: {
@@ -112,8 +129,42 @@ struct PagesView: View {
             }
         }
         .task { await refresh() }
+        .onAppear {
+            if !started {
+                started = true
+                if actions.pending == nil, let route = (StartScreen(rawValue: start) ?? .pages).route { path = [route] }
+            }
+            runPending()
+        }
+        .onChange(of: actions.pending) { _, _ in runPending() }
+        .onChange(of: path) { _, now in
+            // Remember the last page (not task views) for "Open to: Last page I had open".
+            if let last = now.last, !last.isEmpty, !last.hasPrefix("#") {
+                UserDefaults.standard.set(last, forKey: Prefs.lastPage)
+            }
+        }
         .onChange(of: session.openRoute) { _, route in
             if let route { path = [route]; session.openRoute = nil }
+        }
+    }
+
+    /// A Home Screen quick action (press and hold the app icon).
+    private func runPending() {
+        guard let action = actions.pending else { return }
+        actions.pending = nil
+        capturing = false
+        addingTask = false
+        showSettings = false
+        switch action {
+        case QuickActions.note:
+            path = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { capturing = true }
+        case QuickActions.task:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { addingTask = true }
+        case QuickActions.today:
+            path = ["#/tasks/today"]
+        default:
+            break
         }
     }
 

@@ -27,6 +27,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Dogear
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Dogear can ask for Face ID before showing your notes, when you turn on the lock in Settings."
         INFOPLIST_KEY_NSCameraUsageDescription: "Dogear uses the camera to scan the link code shown in Settings on the web."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
@@ -36,6 +37,16 @@ targets:
       properties:
         BGTaskSchedulerPermittedIdentifiers: [com.adrianlam.dogear.reminders]
         UIBackgroundModes: [fetch]
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: com.adrianlam.dogear.note
+            UIApplicationShortcutItemTitle: New note
+            UIApplicationShortcutItemIconType: UIApplicationShortcutIconTypeCompose
+          - UIApplicationShortcutItemType: com.adrianlam.dogear.task
+            UIApplicationShortcutItemTitle: Add a task
+            UIApplicationShortcutItemIconType: UIApplicationShortcutIconTypeAdd
+          - UIApplicationShortcutItemType: com.adrianlam.dogear.today
+            UIApplicationShortcutItemTitle: Today
+            UIApplicationShortcutItemIconType: UIApplicationShortcutIconTypeDate
         CFBundleURLTypes:
           - CFBundleURLName: com.adrianlam.dogear.pair
             CFBundleURLSchemes: [dogear]

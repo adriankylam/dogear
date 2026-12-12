@@ -66,6 +66,13 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         webView.loadHTMLString("", baseURL: nil)
     }
 
+    /// Removes the editor's offline copy on this iPhone and starts it again (stays linked).
+    func clearOffline() async {
+        await WKWebsiteDataStore.default().removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        if loaded { webView.load(URLRequest(url: Self.origin)) }
+    }
+
     static func jsString(_ s: String) -> String {
         let data = try? JSONSerialization.data(withJSONObject: [s])
         let arr = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
@@ -206,20 +213,34 @@ final class WebAssets: NSObject, @preconcurrency WKURLSchemeHandler, @unchecked 
         finish(task, status: 200, headers: headers, body: data)
     }
 
-    /// The live shared stylesheet, so the app picks up style changes like the website does.
-    /// The last copy is kept for offline use; the bundled copy is the first-run fallback.
+    /// The shared stylesheet. The last copy (or the bundled one) is served at once, so the editor
+    /// never waits on the network to start (the page's scripts wait for this file); the live copy
+    /// is then fetched in the background and used from the next start, like the website's updates.
     private func stylesheet(_ task: WKURLSchemeTask) {
-        let cached = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("mini.css")
-        var req = URLRequest(url: Self.liveStylesheet)
-        req.timeoutInterval = 4
+        let headers = ["Content-Type": "text/css; charset=utf-8"]
+        let kept = (try? Data(contentsOf: Self.keptStylesheet)) ?? (try? Data(contentsOf: root.appendingPathComponent("shared/mini.css"))) ?? Data()
+        finish(task, status: 200, headers: headers, body: kept)
+        Self.refreshStylesheet()
+    }
+
+    static let keptStylesheet = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("mini.css")
+    private static let refreshLock = NSLock()
+    nonisolated(unsafe) private static var lastRefresh = Date.distantPast
+
+    /// At most once an hour.
+    static func refreshStylesheet() {
+        let due: Bool = refreshLock.withLock {
+            guard Date().timeIntervalSince(lastRefresh) > 3600 else { return false }
+            lastRefresh = Date()
+            return true
+        }
+        guard due else { return }
+        var req = URLRequest(url: liveStylesheet)
+        req.timeoutInterval = 15
         URLSession.shared.dataTask(with: req) { data, res, _ in
-            let headers = ["Content-Type": "text/css; charset=utf-8"]
-            if let data, (res as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty {
-                try? data.write(to: cached, options: .atomic)
-                return self.finish(task, status: 200, headers: headers, body: data)
-            }
-            let fallback = (try? Data(contentsOf: cached)) ?? (try? Data(contentsOf: self.root.appendingPathComponent("shared/mini.css"))) ?? Data()
-            self.finish(task, status: 200, headers: headers, body: fallback)
+            guard let data, (res as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty,
+                  String(data: data.prefix(2048), encoding: .utf8)?.contains("<html") != true else { return }
+            try? data.write(to: keptStylesheet, options: .atomic)
         }.resume()
     }
 

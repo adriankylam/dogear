@@ -88,6 +88,7 @@ enum Reminders {
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
         center.removeAllPendingNotificationRequests()
+        guard Prefs.remindersOn else { return }
         for t in upcoming(s) {
             let content = UNMutableNotificationContent()
             content.title = t.title.isEmpty ? "Task" : t.title
