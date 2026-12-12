@@ -991,7 +991,7 @@ function showHome() {
   closeCurrent();
   document.title = 'Dogear';
   main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button></div>
-    <div class="de-panel de-welcome"><img src="/icons/icon.v1.svg" alt="" width="72" height="72"><h1>Welcome to Dogear</h1>
+    <div class="de-panel de-welcome"><img src="/icons/icon.v2.svg" alt="" width="72" height="72"><h1>Welcome to Dogear</h1>
     <p class="muted">Your notes, in pages inside pages. Write with blocks, keep lists in databases, and find anything with <kbd>Ctrl</kbd>+<kbd>K</kbd>.</p>
     <p><button type="button" class="btn primary" data-start>Start with a few example pages</button> <button type="button" class="btn" data-blank>Blank page</button></p></div>`;
   $('[data-start]', main).onclick = () => {
