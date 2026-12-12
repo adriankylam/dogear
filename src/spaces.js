@@ -1,0 +1,127 @@
+// Spaces: each person's private space plus shared ones (Family, Shopping...). The page tree
+// response lists the spaces a person can use; these routes make, rename and delete shared
+// spaces and move a page (with everything inside it) from one space to another.
+
+import { json, error } from './lib/http.js';
+import { access, SPACE_ID } from './roles.js';
+import { SUBTREE, IN_SUBTREE, deleteForever } from './api.js';
+
+export const SPACE_LIMITS = { spaces: 50, name: 80 };
+const POS = /^[0-9A-Za-z]{1,64}$/;
+
+function newSpaceId() {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  return 'sp-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => abc[x % 62]).join('');
+}
+
+async function body(req) { try { return await req.json(); } catch { return null; } }
+
+function cleanName(v) { return String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, SPACE_LIMITS.name); }
+
+async function spaceRow(env, id) {
+  return env.DB.prepare('SELECT id, name, icon, kind, owner_user, pos, created_at, updated_at FROM spaces WHERE id = ?').bind(id).first();
+}
+
+export const spaceRoutes = {
+  'GET /api/v1/spaces': async (req, env, ctx) => {
+    const a = await access(env, ctx);
+    return json({ spaces: a.spaces, personal: a.personal, user: a.user });
+  },
+
+  // { name, icon?, id? } -> a new shared space, owned by whoever makes it.
+  'POST /api/v1/spaces': async (req, env, ctx) => {
+    const a = await access(env, ctx);
+    const b = await body(req);
+    const name = cleanName(b && b.name);
+    if (!name) return error(400, 'bad_request', 'A space needs a name');
+    const id = b && b.id != null ? String(b.id) : newSpaceId();
+    if (!SPACE_ID.test(id)) return error(400, 'bad_request', 'id must be 8-40 letters, digits, - or _');
+    if (a.spaces.length >= SPACE_LIMITS.spaces) return error(507, 'full', `You can be in up to ${SPACE_LIMITS.spaces} spaces`);
+    const icon = b.icon ? String(b.icon).slice(0, 16) : null;
+    const pos = POS.test(String(b.pos || '')) ? String(b.pos) : 'm';
+    const t = Date.now();
+    try {
+      await env.DB.prepare(`INSERT INTO spaces (id, name, icon, kind, owner_user, pos, created_at, updated_at)
+        VALUES (?, ?, ?, 'shared', ?, ?, ?, ?)`).bind(id, name, icon, a.user.id, pos, t, t).run();
+    } catch (err) {
+      if (/UNIQUE|PRIMARY KEY/i.test(String(err && err.message))) return error(409, 'exists', 'A space with that id already exists');
+      throw err;
+    }
+    return json({ space: { ...(await spaceRow(env, id)), role: 'owner' } }, { status: 201 });
+  },
+
+  'PATCH /api/v1/spaces/:id': async (req, env, ctx, { id }) => {
+    const a = await access(env, ctx);
+    if (!a.role(id)) return error(404, 'not_found', 'No such space');
+    if (!a.can(id, 'owner')) return error(403, 'not_owner', 'Only the space owner can change it');
+    const b = await body(req);
+    if (!b || typeof b !== 'object') return error(400, 'bad_request', 'Send a JSON object');
+    const sets = [];
+    const vals = [];
+    if ('name' in b) {
+      const name = cleanName(b.name);
+      if (!name) return error(400, 'bad_request', 'A space needs a name');
+      sets.push('name = ?'); vals.push(name);
+    }
+    if ('icon' in b) { sets.push('icon = ?'); vals.push(b.icon ? String(b.icon).slice(0, 16) : null); }
+    if ('pos' in b) {
+      if (!POS.test(String(b.pos))) return error(400, 'bad_request', 'pos must be 1-64 letters or digits');
+      sets.push('pos = ?'); vals.push(String(b.pos));
+    }
+    if (!sets.length) return error(400, 'bad_request', 'Nothing to change');
+    sets.push('updated_at = ?'); vals.push(Date.now());
+    await env.DB.prepare(`UPDATE spaces SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id).run();
+    return json({ space: { ...(await spaceRow(env, id)), role: a.role(id) } });
+  },
+
+  // Only an empty shared space can go: its pages, projects and tasks must be moved or deleted
+  // first. Pages in its trash are deleted for good with it.
+  'DELETE /api/v1/spaces/:id': async (req, env, ctx, { id }) => {
+    const db = env.DB;
+    const a = await access(env, ctx);
+    const s = a.spaces.find((x) => x.id === id);
+    if (!s) return error(404, 'not_found', 'No such space');
+    if (s.kind === 'personal') return error(400, 'personal', "A private space can't be deleted");
+    if (!a.can(id, 'owner')) return error(403, 'not_owner', 'Only the space owner can delete it');
+    const [page, project, task] = await Promise.all([
+      db.prepare('SELECT 1 AS x FROM pages WHERE space_id = ? AND trashed_at IS NULL LIMIT 1').bind(id).first(),
+      db.prepare('SELECT 1 AS x FROM projects WHERE space_id = ? LIMIT 1').bind(id).first(),
+      db.prepare('SELECT 1 AS x FROM tasks WHERE space_id = ? LIMIT 1').bind(id).first(),
+    ]);
+    if (page || project || task) return error(409, 'not_empty', 'Move or delete the pages, projects and tasks in this space first');
+    const { results } = await db.prepare('SELECT id FROM pages WHERE space_id = ? LIMIT 2000').bind(id).all();
+    await deleteForever(env, results.map((r) => r.id));
+    await db.prepare('DELETE FROM spaces WHERE id = ?').bind(id).run();
+    return json({ ok: true });
+  },
+
+  // { space_id, pos? } -> the page and everything inside it (database rows, sub-pages, files)
+  // move to the top level of that space. Needs editor rights in both spaces.
+  'POST /api/v1/pages/:id/move': async (req, env, ctx, { id }) => {
+    const db = env.DB;
+    const a = await access(env, ctx);
+    const b = await body(req);
+    const to = b && String(b.space_id || '');
+    const cur = await db.prepare('SELECT id, space_id, trashed_at FROM pages WHERE id = ?').bind(id).first();
+    if (!cur || !a.can(cur.space_id, 'viewer')) return error(404, 'not_found', 'That page was deleted');
+    if (!a.role(to)) return error(404, 'not_found', 'No such space');
+    if (!a.can(cur.space_id, 'editor') || !a.can(to, 'editor')) return error(403, 'read_only', 'You need to be able to edit both spaces');
+    if (cur.trashed_at != null) return error(409, 'in_trash', 'Restore the page first');
+    if (cur.space_id === to) return json({ ok: true, moved: 0 });
+    const pos = POS.test(String(b.pos || '')) ? String(b.pos) : 'm';
+    const t = Date.now();
+    const from = cur.space_id;
+    const { results } = await db.prepare(`${SUBTREE} SELECT id FROM sub`).bind(id).all();
+    const stmts = [
+      db.prepare(`UPDATE pages SET space_id = ?, updated_at = ?, rev = rev + 1 WHERE ${IN_SUBTREE}`).bind(to, t, id),
+      db.prepare('UPDATE pages SET parent_id = NULL, pos = ? WHERE id = ?').bind(pos, id),
+    ];
+    // People who can see the old space but not the new one drop these pages on their next sync.
+    for (const r of results) {
+      stmts.push(db.prepare(`INSERT INTO gone (id, at, space_id) VALUES (?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET at = excluded.at, space_id = excluded.space_id`).bind(r.id, t, from));
+    }
+    for (let i = 0; i < stmts.length; i += 100) await db.batch(stmts.slice(i, i + 100));
+    return json({ ok: true, moved: results.length, space_id: to, updated_at: t });
+  },
+};

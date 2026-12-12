@@ -92,6 +92,10 @@ class Store extends EventTarget {
     this.totals = null;
     this.limits = null;
     this.lastSync = 0;
+    // Spaces: this person's private one plus shared ones. `space` is the one the sidebar shows.
+    this.spaces = [];
+    this.personal = null;
+    this.space = localStorage.getItem('dogear:space') || null;
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -101,7 +105,9 @@ class Store extends EventTarget {
     if (saved && Array.isArray(saved.pages)) {
       for (const p of saved.pages) this.pages.set(p.id, p);
       this.since = saved.since || 0;
+      if (Array.isArray(saved.spaces)) { this.spaces = saved.spaces; this.personal = saved.personal || null; }
     }
+    this.fixSpace();
     this.outbox = (await kvGet('outbox')) || [];
     // Changes still in the outbox are applied over the saved list (they may not be in it yet).
     for (const op of this.outbox) this.applyLocal(op);
@@ -115,7 +121,7 @@ class Store extends EventTarget {
 
   saveTree() {
     clearTimeout(this._saveT);
-    this._saveT = setTimeout(() => kvSet('tree', { since: this.since, pages: [...this.pages.values()] }), 300);
+    this._saveT = setTimeout(() => kvSet('tree', { since: this.since, pages: [...this.pages.values()], spaces: this.spaces, personal: this.personal }), 300);
   }
   saveOutbox() { return kvSet('outbox', this.outbox); }
 
@@ -142,6 +148,7 @@ class Store extends EventTarget {
         for (const id of data.gone) { this.pages.delete(id); this.contents.delete(id); }
         this.since = data.now;
         this.totals = data.totals; this.limits = data.limits;
+        if (Array.isArray(data.spaces)) { this.spaces = data.spaces; this.personal = data.personal; this.fixSpace(); }
         this.lastSync = Date.now();
         this.saveTree();
         this.emit('tree', { changed: data.pages.map((p) => p.id), gone: data.gone });
@@ -192,10 +199,30 @@ class Store extends EventTarget {
   // ---- Reading ----
   get(id) { return this.pages.get(id); }
   live(p) { return p && !p.trashed_at; }
+  // Top-level pages are those of the space being shown; pages inside a page are in its space.
   children(id) {
     const out = [];
-    for (const p of this.pages.values()) if ((p.parent_id || null) === (id || null) && !p.trashed_at) out.push(p);
+    const space = this.space;
+    for (const p of this.pages.values()) {
+      if ((p.parent_id || null) !== (id || null) || p.trashed_at) continue;
+      if (!id && space && this.spaceOf(p) !== space) continue;
+      out.push(p);
+    }
     return out.sort(byPos);
+  }
+  spaceOf(p) { return (p && p.space_id) || this.personal; }
+  spaceInfo(id) { return this.spaces.find((s) => s.id === id) || null; }
+  canEdit(id) { const s = this.spaceInfo(id); return !s || s.role === 'editor' || s.role === 'owner'; }
+  // Keeps `space` pointing at a space this person still has (else their private one).
+  fixSpace() {
+    if (!this.spaces.length) return;
+    if (!this.spaceInfo(this.space)) this.setSpace(this.personal || this.spaces[0].id, { quiet: true });
+  }
+  setSpace(id, { quiet = false } = {}) {
+    if (!id || id === this.space) return;
+    this.space = id;
+    localStorage.setItem('dogear:space', id);
+    if (!quiet) this.emit('tree', { space: id });
   }
   isRow(p) { const parent = p && p.parent_id && this.pages.get(p.parent_id); return !!(parent && parent.kind === 'db'); }
   ancestors(id) {
@@ -241,6 +268,8 @@ class Store extends EventTarget {
   create(fields) {
     const id = fields.id || newId();
     const t = Date.now();
+    const parent = fields.parent_id && this.pages.get(fields.parent_id);
+    fields = { ...fields, space_id: parent ? this.spaceOf(parent) : (fields.space_id || this.space || this.personal) };
     const parentKids = this.children(fields.parent_id || null);
     const pos = fields.pos || posBetween(parentKids.length ? parentKids[parentKids.length - 1].pos : '', '');
     const body = { kind: 'page', title: '', ...fields, id, pos };
@@ -254,7 +283,13 @@ class Store extends EventTarget {
   }
 
   createMany(list) {
-    const ops = list.map((f) => ({ kind: 'create', id: f.id || newId(), body: { kind: 'page', title: '', pos: 'm', ...f } }));
+    const made = new Map(list.map((f) => [f.id, f]));
+    const spaceFor = (f, depth = 0) => {
+      const parent = f.parent_id && (this.pages.get(f.parent_id) || made.get(f.parent_id));
+      if (!parent || depth > 50) return f.space_id || this.space || this.personal;
+      return parent.space_id || spaceFor(parent, depth + 1);
+    };
+    const ops = list.map((f) => ({ kind: 'create', id: f.id || newId(), body: { kind: 'page', title: '', pos: 'm', ...f, space_id: spaceFor(f) } }));
     for (const op of ops) { op.body.id = op.id; this.applyLocal(op); if (op.body.content) this.contents.set(op.id, { content: op.body.content, rev: 1, backlinks: [] }); }
     for (let i = 0; i < ops.length; i += 150) this.push({ kind: 'batch', id: ops[i].id, body: { pages: ops.slice(i, i + 150).map((o) => o.body) } });
     this.emit('tree', { changed: ops.map((o) => o.id) });
@@ -308,6 +343,44 @@ class Store extends EventTarget {
     this.saveTree();
     this.emit('tree');
   }
+  // Moves a page and everything inside it to another space's top level.
+  moveToSpace(id, spaceId) {
+    const root = this.pages.get(id);
+    if (!root || !spaceId || this.spaceOf(root) === spaceId) return;
+    const ids = this.subtree(id, true);
+    for (const sid of ids) { const p = this.pages.get(sid); if (p) p.space_id = spaceId; }
+    const kids = [...this.pages.values()].filter((p) => !p.parent_id && p.id !== id && this.spaceOf(p) === spaceId && !p.trashed_at).sort(byPos);
+    root.parent_id = null;
+    root.pos = posBetween(kids.length ? kids[kids.length - 1].pos : '', '');
+    this.push({ kind: 'post', id, path: `/api/v1/pages/${id}/move`, body: { space_id: spaceId, pos: root.pos } });
+    this.saveTree();
+    this.emit('tree', { changed: ids });
+  }
+
+  // Shared spaces are made, renamed and deleted online (they're rare, and others see them).
+  async createSpace(name, icon = null) {
+    const data = await api('POST', '/api/v1/spaces', { name, icon });
+    this.spaces = [...this.spaces, data.space];
+    this.saveTree();
+    this.setSpace(data.space.id);
+    return data.space;
+  }
+  async updateSpace(id, fields) {
+    const data = await api('PATCH', `/api/v1/spaces/${id}`, fields);
+    this.spaces = this.spaces.map((s) => (s.id === id ? data.space : s));
+    this.saveTree();
+    this.emit('tree', {});
+    return data.space;
+  }
+  async deleteSpace(id) {
+    await api('DELETE', `/api/v1/spaces/${id}`);
+    this.spaces = this.spaces.filter((s) => s.id !== id);
+    for (const p of [...this.pages.values()]) if (p.space_id === id) { this.pages.delete(p.id); this.contents.delete(p.id); }
+    this.fixSpace();
+    this.saveTree();
+    this.emit('tree', {});
+  }
+
   subtree(id, includeTrashed = false) {
     const out = [id];
     for (let i = 0; i < out.length; i++) {
@@ -321,7 +394,7 @@ class Store extends EventTarget {
       if (this.pages.has(op.id)) return;
       const b = op.body;
       this.pages.set(op.id, {
-        id: op.id, parent_id: b.parent_id || null, kind: b.kind || 'page', title: b.title || '', icon: b.icon || null,
+        id: op.id, space_id: b.space_id || null, parent_id: b.parent_id || null, kind: b.kind || 'page', title: b.title || '', icon: b.icon || null,
         cover: b.cover || null, pos: b.pos || 'm', fav: !!b.fav, template: !!b.template, props: b.props || null,
         schema: b.schema || null, share_key: null, trashed_at: null, trash_root: false, rev: 1, created_at: t, updated_at: t, _local: true,
       });
@@ -408,7 +481,7 @@ class Store extends EventTarget {
       if ('share' in op.body) this.emit('tree', { changed: [op.id] });
       return;
     }
-    if (op.kind === 'post') { await api('POST', op.path); return; }
+    if (op.kind === 'post') { await api('POST', op.path, op.body); return; }
     if (op.kind === 'delete') { await api('DELETE', op.path); }
   }
 

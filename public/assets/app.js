@@ -100,6 +100,7 @@ function renderSide() {
   const roots = store.children(null).filter((p) => !p.template);
   const scroll = $('.de-tree-wrap', side)?.scrollTop || 0;
   side.querySelector('.de-side-body').innerHTML = `
+    ${spaceSwitch()}
     ${taskNav()}
     ${favs.length ? `<section class="de-sec"><h2 class="de-sec-title">Favourites</h2><ul class="de-tree" role="tree">${favs.map((p) => treeItem(p, 0, true)).join('')}</ul></section>` : ''}
     <section class="de-sec"><h2 class="de-sec-title">Pages <button type="button" class="icon-btn tiny" data-act="newroot" aria-label="New page" title="New page">${ICONS.plus}</button></h2>
@@ -112,6 +113,66 @@ function renderSide() {
   const wrap = $('.de-tree-wrap', side);
   if (wrap) wrap.scrollTop = scroll;
   markActive();
+}
+
+// ---------- Spaces (private, plus shared ones such as Family) ----------
+function spaceLabel(s) { return `${s.icon || (s.kind === 'personal' ? '🔒' : '👥')} ${s.kind === 'personal' ? 'Private' : s.name}`; }
+
+function spaceSwitch() {
+  const cur = store.spaceInfo(store.space);
+  if (!cur) return '';
+  return `<button type="button" class="de-space-btn" data-act="space" aria-haspopup="menu" title="Switch space">
+    <span class="de-space-name">${esc(spaceLabel(cur))}</span>${ICONS.chevron}</button>`;
+}
+
+function spaceMenu(anchor) {
+  const cur = store.spaceInfo(store.space);
+  menu(anchor, [
+    { heading: 'Spaces' },
+    ...store.spaces.map((sp) => ({ label: spaceLabel(sp), checked: sp.id === store.space, onClick: () => { store.setSpace(sp.id); go('/'); } })),
+    '-',
+    { label: 'New shared space…', icon: ICONS.plus, onClick: newSpace },
+    cur && cur.kind !== 'personal' && cur.role === 'owner' ? { label: 'Rename this space…', icon: '✎', onClick: () => renameSpace(cur) } : null,
+    cur && cur.kind !== 'personal' && cur.role === 'owner' ? { label: 'Change its icon…', icon: '🙂', onClick: () => emojiPicker(anchor, (em) => store.updateSpace(cur.id, { icon: em }).catch((err) => toast(err.message))) } : null,
+    cur && cur.kind !== 'personal' && cur.role === 'owner' ? { label: 'Delete this space…', icon: ICONS.trash, danger: true, onClick: () => deleteSpace(cur) } : null,
+  ]);
+}
+
+async function newSpace() {
+  const name = await promptDialog('New shared space', { placeholder: 'e.g. Family', ok: 'Create', label: 'Name' });
+  if (!name || !name.trim()) return;
+  try {
+    const sp = await store.createSpace(name.trim());
+    toast(`Made "${sp.name}". Pages you add here stay in this space.`);
+    go('/');
+  } catch (err) { toast(err.code === 'signin' ? 'Sign in again first' : `Not made: ${err.message}`); }
+}
+
+async function renameSpace(sp) {
+  const name = await promptDialog('Rename space', { value: sp.name, label: 'Name' });
+  if (!name || !name.trim()) return;
+  try { await store.updateSpace(sp.id, { name: name.trim() }); } catch (err) { toast(`Not renamed: ${err.message}`); }
+}
+
+async function deleteSpace(sp) {
+  if (!(await confirmDialog(`Delete "${sp.name}"?`, 'Only an empty space can be deleted. Move its pages and task projects to another space first. Pages in its trash are deleted for good.', { ok: 'Delete', danger: true }))) return;
+  try { await store.deleteSpace(sp.id); toast('Space deleted'); go('/'); }
+  catch (err) { toast(err.code === 'not_empty' ? 'Move or delete its pages, projects and tasks first' : `Not deleted: ${err.message}`); }
+}
+
+function moveToSpaceMenu(anchor, p) {
+  const here = store.spaceOf(p);
+  const others = store.spaces.filter((sp) => sp.id !== here && store.canEdit(sp.id));
+  if (!others.length) { toast('Make a shared space first (from the space menu at the top of the sidebar)'); return; }
+  menu(anchor, [
+    { heading: 'Move to space' },
+    ...others.map((sp) => ({ label: spaceLabel(sp), onClick: () => {
+      const n = store.subtree(p.id).length;
+      store.moveToSpace(p.id, sp.id);
+      store.setSpace(sp.id);
+      toast(`Moved${n > 1 ? ` with ${n - 1} page${n === 2 ? '' : 's'} inside` : ''} to ${sp.kind === 'personal' ? 'Private' : sp.name}`);
+    } })),
+  ]);
 }
 
 function showOfflineStatus() {
@@ -244,6 +305,7 @@ side.addEventListener('click', (e) => {
   if (act === 'more' && id) { pageMenu(e.target.closest('button'), store.get(id)); return; }
   if (act === 'newroot') { newMenu(e.target.closest('button')); return; }
   if (act === 'new') { newMenu(e.target.closest('button')); return; }
+  if (act === 'space') { spaceMenu(e.target.closest('button')); return; }
   if (act === 'find') { quickFind(); return; }
   if (e.target.closest('a') && window.matchMedia('(max-width: 800px)').matches) closeSide();
 });
@@ -350,6 +412,7 @@ function pageMenu(anchor, p) {
     { label: 'Copy link', icon: ICONS.link, onClick: () => navigator.clipboard.writeText(`${location.origin}/#/p/${p.id}`).then(() => toast('Link copied')) },
     { label: 'Duplicate', icon: ICONS.copy, onClick: () => duplicatePage(p) },
     { label: 'Move to…', icon: '↪', onClick: () => moveDialog(p) },
+    !row && store.spaces.length ? { label: 'Move to space…', icon: '⇄', onClick: () => moveToSpaceMenu(anchor, p) } : null,
     p.kind !== 'db' ? { label: 'Add a page inside', icon: ICONS.plus, onClick: () => newPage({ parent: p.id }) } : null,
     !row ? { label: p.template ? 'Stop using as a template' : 'Use as a template', icon: ICONS.template, onClick: () => { store.update(p.id, { template: !p.template }); toast(p.template ? 'Saved as a template. Find it under New.' : 'No longer a template'); } } : null,
     '-',
@@ -394,6 +457,7 @@ function moveDialog(p) {
     if (target === undefined) return;
     const parent = target ? target.id : null;
     if (parent && store.subtree(p.id).includes(parent)) { toast("A page can't go inside itself"); return; }
+    if (target && store.spaceOf(target) !== store.spaceOf(p)) { toast('That page is in another space. Use "Move to space" first.'); return; }
     if (target && target.kind === 'db' && p.kind === 'db') { toast("A database can't go inside a database"); return; }
     const kids = store.children(parent);
     store.update(p.id, { parent_id: parent, pos: posBetween(kids.length ? kids[kids.length - 1].pos : '', '') });
@@ -446,6 +510,8 @@ async function showPage(id) {
   }
   addRecent(id);
   localStorage.setItem('dogear:last', id);
+  // Opening a page from another space (a link, search) shows that space in the sidebar.
+  if (store.spaceOf(p) && store.spaceOf(p) !== store.space) { store.space = store.spaceOf(p); localStorage.setItem('dogear:space', store.space); renderSideSoon(); }
   current = { id };
   const row = isRow(p);
   main.innerHTML = `
@@ -985,11 +1051,21 @@ GET  /projects</pre></details></section>
 // ---------- Home ----------
 function showHome() {
   const last = localStorage.getItem('dogear:last');
-  if (last && store.get(last) && !store.get(last).trashed_at) { go(`/p/${last}`); return; }
+  const lastPage = last && store.get(last);
+  if (lastPage && !lastPage.trashed_at && store.spaceOf(lastPage) === store.space) { go(`/p/${last}`); return; }
   const first = store.children(null).find((p) => !p.template);
   if (first) { go(`/p/${first.id}`); return; }
   closeCurrent();
   document.title = 'Dogear';
+  const sp = store.spaceInfo(store.space);
+  if (sp && sp.kind !== 'personal') {
+    main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button></div>
+      <div class="de-panel de-welcome"><div class="de-welcome-icon" aria-hidden="true">${esc(sp.icon || '👥')}</div><h1>${esc(sp.name)}</h1>
+      <p class="muted">A shared space. Pages and task projects you add here stay in this space, apart from your private pages. To bring a page in, open it and choose Move to space.</p>
+      <p><button type="button" class="btn primary" data-blank>New page</button></p></div>`;
+    $('[data-blank]', main).onclick = () => newPage();
+    return;
+  }
   main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button></div>
     <div class="de-panel de-welcome"><img src="/icons/icon.v2.svg" alt="" width="72" height="72"><h1>Welcome to Dogear</h1>
     <p class="muted">Your notes, in pages inside pages. Write with blocks, keep lists in databases, and find anything with <kbd>Ctrl</kbd>+<kbd>K</kbd>.</p>

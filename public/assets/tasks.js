@@ -2,7 +2,7 @@
 // Every task is kept on this device (IndexedDB) and synced by "changed since"; changes wait in an
 // outbox when there's no signal. Server side: src/tasks.js.
 
-import { api, newId, posBetween, kvGet, kvSet } from './store.js';
+import { api, newId, posBetween, kvGet, kvSet, store } from './store.js';
 import { $, h, ICONS, toast, menu, confirmDialog, promptDialog } from './ui.js';
 import { esc } from '/share/render.js';
 import { parseQuick, nextDue, dueLabel, timeLabel, repeatLabel, today, addDays, parseDay } from './quickadd.js';
@@ -158,7 +158,8 @@ class TaskStore extends EventTarget {
 
   addProject(name) {
     const last = this.projectList(true).pop();
-    return this.putProject({ id: newId(), name, color: 'blue', icon: null, archived: 0, pos: posBetween(last ? last.pos : '', ''), created_at: Date.now() });
+    // A new project lives in the space the sidebar is showing (its tasks follow it there).
+    return this.putProject({ id: newId(), name, color: 'blue', icon: null, archived: 0, pos: posBetween(last ? last.pos : '', ''), created_at: Date.now(), ...(store.space ? { space_id: store.space } : {}) });
   }
 
   removeProject(id) {
@@ -199,7 +200,8 @@ let mounted = null; // { el, view, param }
 
 export function taskNav() {
   const c = tasks.counts();
-  const projects = tasks.projectList();
+  // Projects of the space being shown; Today, Upcoming and Inbox cover every space.
+  const projects = tasks.projectList().filter((p) => !store.space || !p.space_id || p.space_id === store.space);
   const labels = tasks.labels();
   return `<section class="de-sec"><h2 class="de-sec-title">Tasks <button type="button" class="icon-btn tiny" data-act="quickadd" aria-label="Add a task" title="Add a task (Alt+T)">${ICONS.plus}</button></h2>
     <ul class="de-side-links de-task-nav">

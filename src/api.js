@@ -10,6 +10,8 @@ import { keyRoutes } from './keys.js';
 import { quickRoutes } from './taskapi.js';
 import { vikunjaRoutes } from './vikunja.js';
 import { guardPaused, retryAfter } from './lib/guard.js';
+import { access, inSpaces } from './roles.js';
+import { spaceRoutes } from './spaces.js';
 
 export const LIMITS = {
   pages: 20000,                    // pages and database rows together
@@ -28,7 +30,7 @@ const POS_RE = /^[0-9A-Za-z]{1,64}$/;
 const SHARE_RE = /^[A-Za-z0-9_-]{20,40}$/;
 const FILE_RE = /^[A-Za-z0-9_-]{8,40}$/;
 const INLINE_TYPES = /^image\/(png|jpeg|gif|webp|avif)$/;
-const TREE_COLS = `id, parent_id, kind, title, icon, cover, pos, fav, template, props, schema,
+const TREE_COLS = `id, space_id, parent_id, kind, title, icon, cover, pos, fav, template, props, schema,
   share_key, edit_key, trashed_at, trash_root, rev, created_at, updated_at`;
 
 const now = () => Date.now();
@@ -49,7 +51,7 @@ function parseJson(text, fallback) {
 // A row as the page sees it: JSON columns parsed, flags as booleans.
 export function rowOut(r, { content = false } = {}) {
   const out = {
-    id: r.id, parent_id: r.parent_id, kind: r.kind, title: r.title, icon: r.icon, cover: r.cover,
+    id: r.id, space_id: r.space_id, parent_id: r.parent_id, kind: r.kind, title: r.title, icon: r.icon, cover: r.cover,
     pos: r.pos, fav: !!r.fav, template: !!r.template,
     props: parseJson(r.props, null), schema: parseJson(r.schema, null),
     share_key: r.share_key || null, edit_key: r.edit_key || null,
@@ -129,29 +131,32 @@ async function makesLoop(db, id, parent) {
   return false;
 }
 
-function insertStatement(db, id, f, t) {
+function insertStatement(db, id, f, t, space) {
   const props = 'props' in f ? f.props : null;
   const content = f.content ?? '[]';
-  return db.prepare(`INSERT INTO pages (id, parent_id, kind, title, icon, cover, pos, fav, template, props, schema,
+  return db.prepare(`INSERT INTO pages (id, space_id, parent_id, kind, title, icon, cover, pos, fav, template, props, schema,
       content, search_text, bytes, rev, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
-    .bind(id, f.parent_id ?? null, f.kind || 'page', f.title ?? '', f.icon ?? null, f.cover ?? null, f.pos ?? 'm',
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
+    .bind(id, space, f.parent_id ?? null, f.kind || 'page', f.title ?? '', f.icon ?? null, f.cover ?? null, f.pos ?? 'm',
       f.fav ?? 0, f.template ?? 0, props, f.schema ?? null, content,
       searchText(f._blocks || [], parseJson(props, null)), content.length, t, t);
 }
 
 // Subtree of a page (itself included), through the parent index.
-const SUBTREE = `WITH RECURSIVE sub(id) AS (SELECT ? UNION ALL SELECT p.id FROM pages p JOIN sub ON p.parent_id = sub.id)`;
-const IN_SUBTREE = `id IN (${SUBTREE} SELECT id FROM sub)`;
+export const SUBTREE = `WITH RECURSIVE sub(id) AS (SELECT ? UNION ALL SELECT p.id FROM pages p JOIN sub ON p.parent_id = sub.id)`;
+export const IN_SUBTREE = `id IN (${SUBTREE} SELECT id FROM sub)`;
 
-async function deleteForever(env, ids) {
+export async function deleteForever(env, ids) {
   const db = env.DB;
   if (!ids.length) return 0;
   const t = now();
   const keys = [];
+  const spaceOf = new Map();
   for (const id of ids) {
     const { results } = await db.prepare(`SELECT key FROM files WHERE page_id = ?`).bind(id).all();
     keys.push(...results.map((r) => r.key));
+    const r = await db.prepare(`SELECT space_id FROM pages WHERE id = ?`).bind(id).first();
+    spaceOf.set(id, r ? r.space_id : null);
   }
   const stmts = [];
   for (const id of ids) {
@@ -159,7 +164,7 @@ async function deleteForever(env, ids) {
     stmts.push(db.prepare(`DELETE FROM links WHERE from_id = ?`).bind(id));
     stmts.push(db.prepare(`DELETE FROM history WHERE page_id = ?`).bind(id));
     stmts.push(db.prepare(`DELETE FROM files WHERE page_id = ?`).bind(id));
-    stmts.push(db.prepare(`INSERT INTO gone (id, at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at`).bind(id, t));
+    stmts.push(db.prepare(`INSERT INTO gone (id, at, space_id) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at, space_id = excluded.space_id`).bind(id, t, spaceOf.get(id)));
   }
   for (let i = 0; i < stmts.length; i += 100) await db.batch(stmts.slice(i, i + 100));
   if (env.FILES && keys.length) {
@@ -186,6 +191,7 @@ export async function housekeeping(env, t = now()) {
 export function makeApi() {
   return router({
     ...parkRoutes({ createPages, randomKey, limits: LIMITS }),
+    ...spaceRoutes,
     ...deviceRoutes,
     ...taskRoutes,
     ...quickRoutes,
@@ -198,45 +204,55 @@ export function makeApi() {
       const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
       const t = now();
       if (!since) await housekeeping(env, t).catch((err) => console.error('housekeeping', err));
+      const a = await access(env, ctx);
+      const S = inSpaces('space_id', a.ids);
       const pages = since
-        ? (await db.prepare(`SELECT ${TREE_COLS} FROM pages WHERE updated_at >= ?`).bind(since - 2000).all()).results
-        : (await db.prepare(`SELECT ${TREE_COLS} FROM pages`).all()).results;
-      const gone = since ? (await db.prepare(`SELECT id FROM gone WHERE at >= ?`).bind(since - 2000).all()).results.map((r) => r.id) : [];
-      return json({ now: t, full: !since, pages: pages.map((r) => rowOut(r)), gone, totals: await totals(db), limits: LIMITS });
+        ? (await db.prepare(`SELECT ${TREE_COLS} FROM pages WHERE ${S.sql} AND updated_at >= ?`).bind(...S.binds, since - 2000).all()).results
+        : (await db.prepare(`SELECT ${TREE_COLS} FROM pages WHERE ${S.sql}`).bind(...S.binds).all()).results;
+      // Deleted pages, and pages moved to a space this person can't see. A page moved between two
+      // spaces they can see is in `pages` instead.
+      const gone = since ? (await db.prepare(`SELECT g.id FROM gone g WHERE g.at >= ?
+          AND (g.space_id IS NULL OR g.${S.sql})
+          AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.id = g.id AND p.${S.sql})`)
+        .bind(since - 2000, ...S.binds, ...S.binds).all()).results.map((r) => r.id) : [];
+      return json({ now: t, full: !since, pages: pages.map((r) => rowOut(r)), gone, spaces: a.spaces, personal: a.personal, user: a.user, totals: await totals(db), limits: LIMITS });
     },
 
     'GET /api/v1/pages/:id': async (req, env, ctx, { id }) => {
       const db = env.DB;
+      const a = await access(env, ctx);
       const r = await db.prepare(`SELECT * FROM pages WHERE id = ?`).bind(id).first();
-      if (!r) return error(404, 'not_found', 'That page was deleted');
+      if (!r || !a.can(r.space_id, 'viewer')) return error(404, 'not_found', 'That page was deleted');
+      const S = inSpaces('p.space_id', a.ids);
       const back = await db.prepare(`SELECT p.id, p.title, p.icon FROM links l JOIN pages p ON p.id = l.from_id
-        WHERE l.to_id = ? AND p.trashed_at IS NULL LIMIT 100`).bind(id).all();
+        WHERE l.to_id = ? AND p.trashed_at IS NULL AND ${S.sql} LIMIT 100`).bind(id, ...S.binds).all();
       return json({ page: rowOut(r, { content: true }), backlinks: back.results });
     },
 
     // Many pages' contents at once, for keeping a full copy on the device (offline use).
-    'POST /api/v1/contents': async (req, env) => {
+    'POST /api/v1/contents': async (req, env, ctx) => {
       const body = await readBody(req);
       const ids = Array.isArray(body && body.ids) ? body.ids.map(String).filter((x) => ID_RE.test(x)) : [];
       if (!ids.length) return json({ pages: [] });
       if (ids.length > 50) return bad('At most 50 pages at a time');
-      const { results } = await env.DB.prepare(`SELECT id, rev, content FROM pages WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+      const S = inSpaces('space_id', (await access(env, ctx)).ids);
+      const { results } = await env.DB.prepare(`SELECT id, rev, content FROM pages WHERE id IN (${ids.map(() => '?').join(',')}) AND ${S.sql}`).bind(...ids, ...S.binds).all();
       return json({ pages: results.map((r) => ({ id: r.id, rev: r.rev, content: parseJson(r.content, []) })) });
     },
 
-    'POST /api/v1/pages': async (req, env) => {
+    'POST /api/v1/pages': async (req, env, ctx) => {
       const body = await readBody(req);
-      const res = await createPages(env, [body]);
+      const res = await createPages(env, [body], ctx);
       if (res instanceof Response) return res;
       return json({ page: res[0] }, { status: 201 });
     },
 
     // Many pages at once (import, duplicate, templates), up to 200.
-    'POST /api/v1/pages/batch': async (req, env) => {
+    'POST /api/v1/pages/batch': async (req, env, ctx) => {
       const body = await readBody(req);
       if (!body || !Array.isArray(body.pages)) return bad('Send { "pages": [...] }');
       if (body.pages.length > LIMITS.batch) return bad(`At most ${LIMITS.batch} pages at a time`);
-      const res = await createPages(env, body.pages);
+      const res = await createPages(env, body.pages, ctx);
       if (res instanceof Response) return res;
       return json({ pages: res }, { status: 201 });
     },
@@ -246,8 +262,14 @@ export function makeApi() {
       const body = await readBody(req);
       const { fields: f, err, code } = cleanFields(body);
       if (err) return error(code === 'too_large' ? 413 : 400, code || 'bad_request', err);
-      const cur = await db.prepare(`SELECT id, parent_id, kind, title, content, bytes, rev, share_key, edit_key, props FROM pages WHERE id = ?`).bind(id).first();
-      if (!cur) return error(404, 'not_found', 'That page was deleted');
+      const a = await access(env, ctx);
+      const cur = await db.prepare(`SELECT id, space_id, parent_id, kind, title, content, bytes, rev, share_key, edit_key, props FROM pages WHERE id = ?`).bind(id).first();
+      if (!cur || !a.can(cur.space_id, 'viewer')) return error(404, 'not_found', 'That page was deleted');
+      if (!a.can(cur.space_id, 'editor')) return error(403, 'read_only', 'You can view this space but not change it');
+      if ('parent_id' in f && f.parent_id) {
+        const parent = await db.prepare(`SELECT space_id FROM pages WHERE id = ?`).bind(f.parent_id).first();
+        if (parent && parent.space_id !== cur.space_id) return bad('To put a page in another space, use Move to space');
+      }
       // Content edits carry the version they were made on. A newer version from another
       // device is not overwritten unless the page says so (force).
       if ('content' in f && body.base_rev != null && Number(body.base_rev) !== cur.rev && !body.force) {
@@ -270,7 +292,7 @@ export function makeApi() {
       if (('content' in f && f.content !== cur.content) || ('title' in f && f.title !== cur.title)) {
         const last = await db.prepare(`SELECT at FROM history WHERE page_id = ? ORDER BY at DESC LIMIT 1`).bind(id).first();
         if (!last || t - last.at > LIMITS.historyGapMs) {
-          stmts.push(db.prepare(`INSERT INTO history (page_id, at, title, content, bytes) VALUES (?, ?, ?, ?, ?)`).bind(id, t, cur.title, cur.content, cur.bytes));
+          stmts.push(db.prepare(`INSERT INTO history (page_id, at, title, content, bytes, user_id) VALUES (?, ?, ?, ?, ?, ?)`).bind(id, t, cur.title, cur.content, cur.bytes, a.user.id));
           stmts.push(db.prepare(`DELETE FROM history WHERE page_id = ? AND id NOT IN (SELECT id FROM history WHERE page_id = ? ORDER BY at DESC LIMIT ?)`).bind(id, id, LIMITS.history));
         }
       }
@@ -297,6 +319,8 @@ export function makeApi() {
     // Move a page and everything inside it to the trash (or back).
     'POST /api/v1/pages/:id/trash': async (req, env, ctx, { id }) => {
       const db = env.DB;
+      const denied = await needEditor(env, ctx, id);
+      if (denied) return denied;
       const t = now();
       const res = await db.prepare(`UPDATE pages SET trashed_at = ?, trash_root = (id = ?), updated_at = ?
         WHERE ${IN_SUBTREE} AND trashed_at IS NULL`).bind(t, id, t, id).run();
@@ -306,6 +330,8 @@ export function makeApi() {
 
     'POST /api/v1/pages/:id/restore': async (req, env, ctx, { id }) => {
       const db = env.DB;
+      const denied = await needEditor(env, ctx, id);
+      if (denied) return denied;
       const root = await db.prepare(`SELECT p.trashed_at, p.parent_id, q.trashed_at AS parent_trashed, q.id AS parent_exists
         FROM pages p LEFT JOIN pages q ON q.id = p.parent_id WHERE p.id = ?`).bind(id).first();
       if (!root || root.trashed_at == null) return error(404, 'not_found', 'That page is not in the trash');
@@ -323,26 +349,31 @@ export function makeApi() {
     // Delete for good (only from the trash).
     'DELETE /api/v1/pages/:id': async (req, env, ctx, { id }) => {
       const db = env.DB;
-      const r = await db.prepare(`SELECT trashed_at FROM pages WHERE id = ?`).bind(id).first();
-      if (!r) return json({ ok: true, deleted: 0 });
+      const a = await access(env, ctx);
+      const r = await db.prepare(`SELECT trashed_at, space_id FROM pages WHERE id = ?`).bind(id).first();
+      if (!r || !a.can(r.space_id, 'viewer')) return json({ ok: true, deleted: 0 });
+      if (!a.can(r.space_id, 'editor')) return error(403, 'read_only', 'You can view this space but not change it');
       if (r.trashed_at == null) return error(409, 'not_in_trash', 'Move the page to the trash first');
       const { results } = await db.prepare(`${SUBTREE} SELECT id FROM sub`).bind(id).all();
       return json({ ok: true, deleted: await deleteForever(env, results.map((x) => x.id)) });
     },
 
-    'POST /api/v1/trash/empty': async (req, env) => {
-      const { results } = await env.DB.prepare(`SELECT id FROM pages WHERE trashed_at IS NOT NULL LIMIT 2000`).all();
+    'POST /api/v1/trash/empty': async (req, env, ctx) => {
+      const a = await access(env, ctx);
+      const S = inSpaces('space_id', a.ids.filter((x) => a.can(x, 'editor')));
+      const { results } = await env.DB.prepare(`SELECT id FROM pages WHERE trashed_at IS NOT NULL AND ${S.sql} LIMIT 2000`).bind(...S.binds).all();
       return json({ ok: true, deleted: await deleteForever(env, results.map((x) => x.id)) });
     },
 
     'GET /api/v1/pages/:id/history': async (req, env, ctx, { id }) => {
+      if (!(await canSee(env, ctx, id))) return error(404, 'not_found', 'That page was deleted');
       const { results } = await env.DB.prepare(`SELECT id, at, title, bytes FROM history WHERE page_id = ? ORDER BY at DESC LIMIT ?`).bind(id, LIMITS.history).all();
       return json({ versions: results });
     },
 
     'GET /api/v1/history/:hid': async (req, env, ctx, { hid }) => {
       const r = await env.DB.prepare(`SELECT id, page_id, at, title, content FROM history WHERE id = ?`).bind(Number(hid) || 0).first();
-      if (!r) return error(404, 'not_found', 'That version is gone');
+      if (!r || !(await canSee(env, ctx, r.page_id))) return error(404, 'not_found', 'That version is gone');
       return json({ version: { ...r, content: parseJson(r.content, []) } });
     },
 
@@ -351,15 +382,18 @@ export function makeApi() {
       const terms = q.split(/\s+/).map((w) => w.replace(/["*^():{}[\]]/g, '')).filter(Boolean).slice(0, 8);
       if (!terms.length) return json({ results: [] });
       const match = terms.map((w) => `"${w}"*`).join(' ');
-      const { results } = await env.DB.prepare(`SELECT p.id, p.title, p.icon, p.parent_id, p.kind,
+      const S = inSpaces('p.space_id', (await access(env, ctx)).ids);
+      const { results } = await env.DB.prepare(`SELECT p.id, p.space_id, p.title, p.icon, p.parent_id, p.kind,
           snippet(pages_fts, 1, '[[', ']]', ' … ', 14) AS snippet
         FROM pages_fts JOIN pages p ON p.rowid = pages_fts.rowid
-        WHERE pages_fts MATCH ? AND p.trashed_at IS NULL ORDER BY rank LIMIT 30`).bind(match).all();
+        WHERE pages_fts MATCH ? AND p.trashed_at IS NULL AND ${S.sql} ORDER BY rank LIMIT 30`).bind(match, ...S.binds).all();
       return json({ results });
     },
 
     // Pictures and files: the raw bytes in the body, name and page in the query string.
     'POST /api/v1/files': async (req, env, ctx, p, url) => {
+      const denied = await needEditor(env, ctx, url.searchParams.get('page') || '');
+      if (denied) return denied;
       if (!env.FILES) return error(503, 'not_set_up', 'Pictures and files need the FILES R2 bucket (see the README)');
       // Kennel's cost guard: new uploads wait while a free allowance is nearly used up.
       const paused = await guardPaused(env, 'dogear:uploads');
@@ -388,13 +422,15 @@ export function makeApi() {
 
     'GET /api/v1/files/:key': async (req, env, ctx, { key }) => {
       if (!FILE_RE.test(key)) return error(404, 'not_found', 'No such file');
-      const r = await env.DB.prepare(`SELECT key, name, type FROM files WHERE key = ?`).bind(key).first();
+      const r = await env.DB.prepare(`SELECT f.key, f.name, f.type, p.space_id FROM files f LEFT JOIN pages p ON p.id = f.page_id WHERE f.key = ?`).bind(key).first();
+      if (r && r.space_id && !(await access(env, ctx)).can(r.space_id, 'viewer')) return error(404, 'not_found', 'No such file');
       return serveFile(env, r, 'private, max-age=31536000, immutable');
     },
 
     // Everything, for a backup or to move elsewhere (the page turns it into Markdown files).
-    'GET /api/v1/export': async (req, env) => {
-      const { results } = await env.DB.prepare(`SELECT * FROM pages`).all();
+    'GET /api/v1/export': async (req, env, ctx) => {
+      const S = inSpaces('space_id', (await access(env, ctx)).ids);
+      const { results } = await env.DB.prepare(`SELECT * FROM pages WHERE ${S.sql}`).bind(...S.binds).all();
       return json({ app: 'dogear', exported_at: new Date().toISOString(), pages: results.map((r) => rowOut(r, { content: true })) });
     },
 
@@ -410,8 +446,12 @@ export function makeApi() {
   });
 }
 
-async function createPages(env, list) {
+// A page's space: its parent's (made in the same batch or already saved), else the one asked
+// for, else the person's private space. Creating needs editor rights there.
+async function createPages(env, list, ctx = {}) {
   const db = env.DB;
+  const a = await access(env, ctx);
+  const spaceOf = new Map();
   const tot = await totals(db);
   if (tot.pages + list.length > LIMITS.pages) return error(507, 'full', `You have reached ${LIMITS.pages} pages. Empty the trash or delete old pages.`);
   const t = now();
@@ -423,8 +463,19 @@ async function createPages(env, list) {
     if (err) return error(code === 'too_large' ? 413 : 400, code || 'bad_request', err);
     const id = body.id == null ? randomKey(16) : String(body.id);
     if (!ID_RE.test(id)) return bad('id must be 8-32 letters, digits, - or _');
+    let space = null;
+    if (f.parent_id) {
+      if (!spaceOf.has(f.parent_id)) {
+        const r = await db.prepare(`SELECT space_id FROM pages WHERE id = ?`).bind(f.parent_id).first();
+        spaceOf.set(f.parent_id, r ? r.space_id : null);
+      }
+      space = spaceOf.get(f.parent_id);
+    }
+    if (!space) space = typeof body.space_id === 'string' && a.role(body.space_id) ? body.space_id : a.personal;
+    if (!a.can(space, 'editor')) return error(403, 'read_only', 'You can view this space but not add to it');
+    spaceOf.set(id, space);
     bytes += (f.content || '[]').length;
-    stmts.push(insertStatement(db, id, f, t));
+    stmts.push(insertStatement(db, id, f, t, space));
     if (f._blocks) stmts.push(...linkStatements(db, id, f._blocks));
     made.push({ id, f });
   }
@@ -435,7 +486,22 @@ async function createPages(env, list) {
     if (/UNIQUE|PRIMARY KEY/i.test(String(err && err.message))) return error(409, 'exists', 'A page with that id already exists');
     throw err;
   }
-  return made.map(({ id, f }) => ({ id, rev: 1, created_at: t, updated_at: t, parent_id: f.parent_id ?? null, kind: f.kind || 'page' }));
+  return made.map(({ id, f }) => ({ id, space_id: spaceOf.get(id), rev: 1, created_at: t, updated_at: t, parent_id: f.parent_id ?? null, kind: f.kind || 'page' }));
+}
+
+// 403/404 unless this person can change the page's space.
+async function needEditor(env, ctx, id) {
+  const a = await access(env, ctx);
+  const r = await env.DB.prepare(`SELECT space_id FROM pages WHERE id = ?`).bind(id).first();
+  if (!r) return null; // the route says what is missing
+  if (!a.can(r.space_id, 'viewer')) return error(404, 'not_found', 'That page was deleted');
+  if (!a.can(r.space_id, 'editor')) return error(403, 'read_only', 'You can view this space but not change it');
+  return null;
+}
+
+async function canSee(env, ctx, id) {
+  const r = await env.DB.prepare(`SELECT space_id FROM pages WHERE id = ?`).bind(id).first();
+  return !!r && (await access(env, ctx)).can(r.space_id, 'viewer');
 }
 
 export async function serveFile(env, r, cache) {
