@@ -439,11 +439,14 @@ function render() {
     const overdue = tasks.open((t) => when(t) && when(t) < d && !t.parent_id).sort(byDue);
     if (overdue.length) sections.push({ title: 'Overdue', tasks: overdue, action: '<button type="button" class="btn ghost small" data-act="reschedule">Move to today</button>', overdue: true });
     const dayLabel = (day) => parseDay(day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
-    sections.push({ title: `Today · ${dayLabel(d)}`, tasks: tasks.open((t) => when(t) === d && !t.parent_id).sort(byDue), add: { due: d }, addIn: true, zone: { due: d } });
+    const todays = tasks.open((t) => when(t) === d && !t.parent_id).sort(byDue);
+    const inboxN = tasks.open((t) => !t.due && !t.deadline && !t.parent_id).length;
+    sections.push({ title: `Today · ${dayLabel(d)}`, tasks: todays, add: { due: d }, addIn: true, zone: { due: d },
+      note: todays.length || overdue.length ? '' : `Nothing due today.${inboxN ? ` <a href="#/tasks/inbox">${inboxN} task${inboxN === 1 ? '' : 's'} without a date</a> wait in the Inbox and collections.` : ''}` });
     for (let i = 1; i < 14; i++) {
       const day = addDays(d, i);
       const list = tasks.open((t) => when(t) === day && !t.parent_id).sort(byDue);
-      if (list.length || i === 1) sections.push({ title: i === 1 ? `Tomorrow · ${dayLabel(day)}` : dayLabel(day), tasks: list, add: { due: day }, addIn: true, compact: !list.length, zone: { due: day } });
+      if (list.length) sections.push({ title: i === 1 ? `Tomorrow · ${dayLabel(day)}` : dayLabel(day), tasks: list, add: { due: day }, addIn: true, compact: !list.length, zone: { due: day } });
     }
     const later = tasks.open((t) => when(t) && when(t) >= addDays(d, 14) && !t.parent_id).sort(byDue);
     if (later.length) sections.push({ title: 'Later', tasks: later });
@@ -491,6 +494,7 @@ function render() {
   const p = info.project;
   const secHtml = (s, i) => `<section class="tk-sec${s.compact ? ' compact' : ''}${board ? ' tk-column' : ''}" data-sec="${i}">
         ${s.title || (board && i === 0) ? `<h2 class="tk-sec-title${s.overdue ? ' overdue' : ''}">${s.link ? `<a href="#/tasks/p/${esc(s.link)}"><span class="tk-dot" data-c="${esc(tasks.projects.get(s.link)?.color || 'gray')}"></span> ${esc(s.title)}</a>` : `<span>${esc(s.title || (board ? 'No section' : ''))}</span>`}${s.action || ''}${s.sectionId ? `<button type="button" class="icon-btn small" data-act="secmenu" data-section="${esc(s.sectionId)}" aria-label="Section options">${ICONS.dots}</button>` : ''}</h2>` : ''}
+        ${s.note ? `<p class="muted small tk-note">${s.note}</p>` : ''}
         <ul class="tk-list"${s.zone ? ` data-zone="${esc(JSON.stringify(s.zone))}"` : ''}>${s.tasks.map((t) => rowHtml(t, { view: s.nested ? 'p' : view, tree: s.tree, drag: !!(s.zone && (s.drag !== false)) })).join('')}</ul>
         ${s.addIn ? `<button type="button" class="tk-addday" data-act="addin" data-defaults="${esc(JSON.stringify(s.add))}">${ICONS.plus} Add task</button>` : ''}
       </section>`;

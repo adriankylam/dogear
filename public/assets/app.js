@@ -1181,7 +1181,7 @@ function showTasks(hash) {
   const view = m[1] || 'main';
   const param = m[2] ? decodeURIComponent(m[2]) : null;
   if (view === 'p' && param && !tasks.projects.get(param) && tasks.projects.size) { location.hash = '#/tasks/inbox'; return; }
-  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><a class="de-crumb" href="#/tasks">✅ Tasks</a></nav></div><div class="tk-host"></div>`;
+  main.innerHTML = `<div class="de-pagebar tk-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><a class="de-crumb" href="#/tasks">✅ Tasks</a></nav></div><div class="tk-host"></div>`;
   closeTasks = mountTasks($('.tk-host', main), view, param);
   markActive();
 }

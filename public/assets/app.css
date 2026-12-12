@@ -688,3 +688,11 @@ html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-
   .tk-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   .tk-panel > .tk-sec:first-of-type:not(:has(> h2)) { margin-top: 12px; }
 }
+
+/* iPhone app: the task screens have no bar of their own (the app's navigation bar is above),
+   and the page background matches the app's so the two read as one screen. */
+html[data-shell="ios"] .de-pagebar.tk-pagebar { display: none; }
+html[data-shell="ios"], html[data-shell="ios"][data-theme="light"] { --mini-bg: #fff; }
+html[data-shell="ios"][data-theme="dark"] { --mini-bg: #000; }
+@media (prefers-color-scheme: dark) { html[data-shell="ios"]:not([data-theme="light"]) { --mini-bg: #000; } }
+.tk-note { margin: 6px 4px 2px; }
