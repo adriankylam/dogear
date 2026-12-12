@@ -509,7 +509,7 @@ function pageMenu(anchor, p) {
   ]);
 }
 
-// Shopping tools change the list on the server (Mealie, recipes), so unsaved edits go first
+// Shopping tools change the list on the server (adding many items), so unsaved edits go first
 // and the page is read again afterwards.
 function openShopping(p) {
   shoppingDialog(p, {

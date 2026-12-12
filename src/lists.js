@@ -34,9 +34,9 @@ function view(row) {
   return { title: row.title, icon: row.icon, rev: row.rev, updated_at: row.updated_at, blocks };
 }
 
-// The list plus what its shopping tools need: picked store products and whether it syncs with Mealie.
+// The list plus what its store buttons need (picked products).
 async function listView(env, row) {
-  return { ...view(row), shop: await shopInfo(env, row.id) };
+  return { ...view(row), shop: await shopInfo(env) };
 }
 
 // Applies a visitor's edits to the page's blocks. Returns { blocks } or { err }.

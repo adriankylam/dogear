@@ -3,9 +3,5 @@
 .de-shop h3 { font-size: 15px; margin: 16px 0 6px; }
 .de-shop section p { margin: 4px 0; }
 .de-shop-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.de-shop-row input[type="search"] { flex: 1; min-width: 160px; }
-.de-shop input[type="search"], .de-shop textarea, .de-shop select { font: inherit; color: var(--mini-text); background: var(--mini-bg); border: 1px solid var(--mini-line); border-radius: 8px; padding: 6px 8px; }
+.de-shop textarea { font: inherit; color: var(--mini-text); background: var(--mini-bg); border: 1px solid var(--mini-line); border-radius: 8px; padding: 6px 8px; }
 .de-shop textarea { width: 100%; resize: vertical; margin-bottom: 6px; }
-.de-shop-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 260px; overflow: auto; }
-.de-shop-list li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--mini-line); }
-.de-shop-list li > span { flex: 1; min-width: 0; }

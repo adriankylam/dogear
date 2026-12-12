@@ -1,6 +1,6 @@
 // Shopping lists: reading "2 onions" or "500g mince", adding up the same item, sorting by
 // supermarket aisle, and links to Woolworths and Coles. Shared by the browser (/list/, the
-// app) and the Worker (recipes from Mealie, sync), so it has no DOM and no imports.
+// app) and the Worker (adding many items), so it has no DOM and no imports.
 //
 // The stores have no public API for putting things in a basket, so a store button is a plain
 // link: to the product you picked for that item, or else to the store's search for it.
@@ -203,20 +203,4 @@ export function listAsText(blocks, { grouped = false, title = '' } = {}) {
   }
   const order = [...AISLES, OTHER].filter((a) => groups.has(a));
   return [title, ...order.map((a) => `${a.name}\n${groups.get(a).map((t) => `- ${t}`).join('\n')}`)].filter(Boolean).join('\n\n');
-}
-
-// Mealie ingredient -> one line of text ("2 tbsp olive oil").
-export function ingredientText(ing, scale = 1) {
-  if (!ing || typeof ing !== 'object') return '';
-  const food = ing.food && ing.food.name;
-  const unit = ing.unit && (ing.unit.abbreviation || ing.unit.name);
-  if (food) {
-    const q = Number(ing.quantity) ? round(Number(ing.quantity) * scale) : null;
-    const t = [q, unit, food].filter((x) => x != null && x !== '').join(' ');
-    return t.trim();
-  }
-  const text = String(ing.display || ing.originalText || ing.note || '').trim();
-  if (!text || scale === 1) return text;
-  const p = parseItem(text);
-  return p.qty != null ? formatItem({ ...p, qty: p.qty * scale }) : text;
 }

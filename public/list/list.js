@@ -8,8 +8,6 @@ import { AISLES, OTHER, aisleOf, placeFor, mergeText, storeLink, listAsText, STO
 const $ = (id) => document.getElementById(id);
 const KEY_RE = /^[A-Za-z0-9_-]{20,40}$/;
 const POLL_MS = 8000;
-const MEALIE_MS = 60000;
-let mealieAt = 0;
 let picking = null; // item whose store products are being picked
 let key = '';
 let list = null;
@@ -125,8 +123,6 @@ function render() {
       html.push(`<li class="ls-note muted">${b.type === 'code' ? b.text : cleanInline(b.text)}</li>`);
     }
   }
-  $('mealie').hidden = !shop.mealie;
-  $('mealie').textContent = shop.mealie ? `Syncs with Mealie${shop.mealieName ? ` (${shop.mealieName})` : ''}.` : '';
   $('items').innerHTML = html.join('');
   const input = $('items').querySelector('.ls-edit');
   if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
@@ -270,22 +266,11 @@ $('copy').addEventListener('click', async () => {
 $('aisles').addEventListener('change', () => { store.set('dogear-list-aisles', $('aisles').checked); render(); });
 $('stores').addEventListener('change', () => { store.set('dogear-list-stores', $('stores').value); render(); });
 
-// Lists linked to Mealie sync when opened and every minute while open (the server skips it
-// if someone synced in the last 15 seconds).
-async function syncMealie() {
-  if (!list || !list.shop || !list.shop.mealie || document.hidden || pending.length || Date.now() - mealieAt < MEALIE_MS - 1000) return;
-  mealieAt = Date.now();
-  try {
-    const out = await call('POST', `/api/public/list/${key}/sync`, {});
-    if (out.synced && out.changed) await refresh();
-  } catch (err) { setStatus(`Mealie: ${err.message}`); }
-}
-setInterval(syncMealie, MEALIE_MS);
 
 $('hide').addEventListener('change', () => { store.set('dogear-list-hide', $('hide').checked); render(); });
 addEventListener('online', () => { send(); refresh(); });
 addEventListener('offline', () => setStatus("Offline: changes will be sent when you're back online."));
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { send(); refresh(); syncMealie(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { send(); refresh(); } });
 addEventListener('hashchange', () => location.reload());
 
 key = location.hash.slice(1);
@@ -295,5 +280,5 @@ else {
   $('aisles').checked = store.get('dogear-list-aisles', false);
   $('stores').value = store.get('dogear-list-stores', 'both');
   pending = store.get(`dogear-list-${key}`, []);
-  refresh().then(() => { send(); poll(); syncMealie(); });
+  refresh().then(() => { send(); poll(); });
 }
