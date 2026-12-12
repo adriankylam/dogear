@@ -66,6 +66,13 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         webView.loadHTMLString("", baseURL: nil)
     }
 
+    /// Removes the editor's offline copy on this iPhone and starts it again (stays linked).
+    func clearOffline() async {
+        await WKWebsiteDataStore.default().removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        if loaded { webView.load(URLRequest(url: Self.origin)) }
+    }
+
     static func jsString(_ s: String) -> String {
         let data = try? JSONSerialization.data(withJSONObject: [s])
         let arr = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"

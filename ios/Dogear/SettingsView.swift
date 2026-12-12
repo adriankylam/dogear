@@ -1,0 +1,174 @@
+import SwiftUI
+import UserNotifications
+
+/// The app's own settings. The editor's settings (font, width, import and export) open in the editor.
+struct SettingsView: View {
+    @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @ObservedObject private var lock = AppLock.shared
+
+    /// Opens a route in the editor after this sheet closes.
+    let openInEditor: (String) -> Void
+
+    @AppStorage(Prefs.appearance) private var appearance = Appearance.system.rawValue
+    @AppStorage(Prefs.start) private var start = StartScreen.pages.rawValue
+    @AppStorage(Prefs.reminders) private var reminders = true
+    @AppStorage(Prefs.lock) private var lockOn = false
+    @AppStorage(Prefs.lockDelay) private var lockDelay = LockDelay.now.rawValue
+
+    @State private var permission: UNAuthorizationStatus = .notDetermined
+    @State private var note: String?
+    @State private var confirmUnlink = false
+    @State private var confirmClear = false
+    @State private var working = false
+
+    private var version: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(v) (build \(b))"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(Appearance.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Picker("Open to", selection: $start) {
+                        ForEach(StartScreen.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                } header: { Text("General") }
+
+                Section {
+                    Toggle("Task reminders", isOn: $reminders)
+                        .onChange(of: reminders) { _, on in Task { await remindersChanged(on) } }
+                    if reminders {
+                        switch permission {
+                        case .denied:
+                            Button("Allow notifications in iOS Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                            }
+                        case .notDetermined:
+                            Button("Allow notifications") { Task { await ask() } }
+                        default:
+                            Button("Send a test reminder") { Task { await testReminder() } }
+                        }
+                    }
+                } header: { Text("Reminders") } footer: {
+                    Text(reminders
+                         ? "Reminders are set on this iPhone, so they arrive on time even with no signal."
+                         : "No task reminders will show on this iPhone.")
+                }
+
+                Section {
+                    Toggle("Lock with \(AppLock.methodName)", isOn: Binding(
+                        get: { lockOn },
+                        set: { on in Task { await setLock(on) } }))
+                        .disabled(!AppLock.available && !lockOn)
+                    if lockOn {
+                        Picker("Lock", selection: $lockDelay) {
+                            ForEach(LockDelay.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                    }
+                } header: { Text("Privacy") } footer: {
+                    Text(AppLock.available
+                         ? "Asks for \(AppLock.methodName) when Dogear opens or comes back."
+                         : "Set a passcode on this iPhone to use the lock.")
+                }
+
+                Section {
+                    Button("Editor settings") { close(then: "#/settings") }
+                    Button("Clear the offline copy") { confirmClear = true }.disabled(working)
+                } header: { Text("Storage") } footer: {
+                    Text("Clearing removes the notes kept on this iPhone for offline use and downloads them again. Edits not yet sent are lost, so do this online.")
+                }
+
+                Section {
+                    LabeledContent("Server", value: session.link?.server.host ?? "")
+                    LabeledContent("This iPhone", value: session.link?.name ?? "")
+                    LabeledContent("Version", value: version)
+                    Button("Unlink this iPhone", role: .destructive) { confirmUnlink = true }
+                } header: { Text("Account") }
+
+                if let note {
+                    Section { Text(note).foregroundStyle(.secondary) }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .task { await loadPermission() }
+            .confirmationDialog("Unlink this iPhone?", isPresented: $confirmUnlink, titleVisibility: .visible) {
+                Button("Unlink", role: .destructive) { dismiss(); session.signOut() }
+            } message: {
+                Text("Your notes stay in Dogear. To link again, make a new code on the web. To stop the old key working, remove this iPhone in Settings on the web too.")
+            }
+            .confirmationDialog("Clear the offline copy?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Clear and download again", role: .destructive) { Task { await clearOffline() } }
+            }
+        }
+    }
+
+    private func close(then route: String) {
+        dismiss()
+        openInEditor(route)
+    }
+
+    private func loadPermission() async {
+        permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    private func ask() async {
+        _ = await Reminders.askPermission()
+        await loadPermission()
+        if let link = session.link { await Reminders.refresh(link: link) }
+    }
+
+    private func remindersChanged(_ on: Bool) async {
+        if on, let link = session.link {
+            await Reminders.refresh(link: link)
+            note = "Reminders are on."
+        } else {
+            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            note = "Reminders are off on this iPhone."
+        }
+        await loadPermission()
+    }
+
+    private func testReminder() async {
+        let content = UNMutableNotificationContent()
+        content.title = "Test reminder"
+        content.body = "Task reminders from Dogear look like this."
+        content.sound = .default
+        content.userInfo = ["route": "#/tasks/today"]
+        let req = UNNotificationRequest(identifier: "test-\(UUID().uuidString)", content: content,
+                                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false))
+        do {
+            try await UNUserNotificationCenter.current().add(req)
+            note = "A test reminder will show in 5 seconds. Leave the app to see it as a banner."
+        } catch {
+            note = "Couldn't set it: \(error.localizedDescription)"
+        }
+    }
+
+    private func setLock(_ on: Bool) async {
+        if on {
+            if await lock.turnOn() { lockOn = true; note = nil }
+            else { note = lock.problem ?? "The lock wasn't turned on." }
+        } else {
+            lockOn = false
+        }
+    }
+
+    private func clearOffline() async {
+        working = true
+        defer { working = false }
+        await WebHost.shared.clearOffline()
+        PageCache.clear()
+        note = "The offline copy was cleared. Pull down on the page list to load it again."
+    }
+}

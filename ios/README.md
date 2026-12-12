@@ -3,8 +3,15 @@
 A SwiftUI app around Dogear's own web editor (the "middle path"):
 
 - **Native:** linking the device (scan the QR code from Settings › iPhone and iPad on the web),
-  the page list (favourites, recent, the page tree, find), quick capture (New note), unlinking.
+  the page list (favourites, recent, the page tree, find), quick capture (New note), New task
+  (same words as the web: "tomorrow 5pm", "#Project", "p1"), unlinking.
   The device key is kept in the Keychain (this device only).
+- **Settings** (`SettingsView.swift`, `Prefs.swift`): appearance (match iPhone, light, dark), the
+  screen to open to (page list, Today, Inbox, last page), task reminders on or off with a test
+  reminder, a Face ID or passcode lock (straight away up to after 1 hour), clearing the offline
+  copy, and a link to the editor's own settings. Kept in UserDefaults on the device.
+- **Home Screen quick actions** (press and hold the icon): New note, Add a task, Today. Declared in
+  `project.yml` (`UIApplicationShortcutItems`), handled by `SceneDelegate` in `Prefs.swift`.
 - **Web editor:** the page editor and databases are the web app from `public/`, bundled into the
   app and served from `dogear-app://localhost`. It keeps its offline copy and sync exactly as on
   the web. Its `/api/v1/*` calls go through the app (`WebAssets` in `WebHost.swift`) to

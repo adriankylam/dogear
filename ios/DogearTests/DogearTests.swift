@@ -99,3 +99,33 @@ final class TaskIntentTests: XCTestCase {
         XCTAssertEqual(TaskWords.summary(list), "2 tasks today, 1 overdue. Westpac, Bins.")
     }
 }
+
+final class PrefsTests: XCTestCase {
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: Prefs.lastPage)
+        UserDefaults.standard.removeObject(forKey: Prefs.reminders)
+    }
+
+    func testStartScreens() {
+        XCTAssertNil(StartScreen.pages.route)
+        XCTAssertEqual(StartScreen.today.route, "#/tasks/today")
+        XCTAssertEqual(StartScreen.inbox.route, "#/tasks/inbox")
+        UserDefaults.standard.removeObject(forKey: Prefs.lastPage)
+        XCTAssertNil(StartScreen.last.route)
+        UserDefaults.standard.set("page123", forKey: Prefs.lastPage)
+        XCTAssertEqual(StartScreen.last.route, "page123")
+    }
+
+    func testRemindersAreOnUnlessTurnedOff() {
+        UserDefaults.standard.removeObject(forKey: Prefs.reminders)
+        XCTAssertTrue(Prefs.remindersOn)
+        UserDefaults.standard.set(false, forKey: Prefs.reminders)
+        XCTAssertFalse(Prefs.remindersOn)
+    }
+
+    func testAppearanceStyles() {
+        XCTAssertNil(Appearance.system.scheme)
+        XCTAssertEqual(Appearance.dark.uiStyle, .dark)
+        XCTAssertEqual(Appearance(rawValue: "light"), .light)
+    }
+}
