@@ -174,7 +174,7 @@ async function peopleDialog(sp) {
       <div class="de-people-row"><label class="field">Email<input name="email" type="email" autocomplete="off" placeholder="name@example.com"></label>
       <label class="field">Name (optional)<input name="name" autocomplete="off"></label>
       <label class="field">Access${roleSelect('role', 'editor')}</label></div>
-      <p class="muted small">They sign in to Dogear with that email. Each person keeps their own private pages; only this space is shared.</p>
+      <p class="muted small">They sign in to Dogear with that email, once it is also allowed in Cloudflare Access. Each person keeps their own private pages; only this space is shared.</p>
       <p><button type="button" class="btn primary" data-invite>Invite</button></p>
       <div class="de-invite-note" hidden></div>
     </div>
@@ -224,8 +224,11 @@ async function peopleDialog(sp) {
 // owner sends the invite themselves: a ready-made message with the link.
 function showInviteNote(d, email, name, sp) {
   const box = $('.de-invite-note', d);
-  const text = `Hi${name ? ` ${name.split(' ')[0]}` : ''}, I've shared "${sp.name}" with you in Dogear, my notes app. Open ${location.origin}/ and sign in as ${email}. Your own pages stay private to you.`;
+  const text = `Hi${name ? ` ${name.split(' ')[0]}` : ''}, I've shared "${sp.name}" with you in Dogear, my notes app. Open ${location.origin}/ and sign in as ${email} (you can ask for a one-time code by email). Your own pages stay private to you.`;
   box.innerHTML = `<p class="small"><b>${esc(email)} is invited.</b> Dogear doesn't send an email, so send them this:</p>
+    <p class="small de-access-reminder"><b>One more step:</b> ${store.isOwner
+      ? 'add their email to the <b>collar-members</b> rule group in Cloudflare Access (Zero Trust, Access controls, Rule groups). Until then the sign-in page turns them away.'
+      : 'ask the owner of this Dogear to let their email in at sign-in. Until then the sign-in page turns them away.'}</p>
     <textarea readonly rows="4"></textarea>
     <p><button type="button" class="btn" data-copy-invite>Copy message</button></p>`;
   const ta = $('textarea', box);
