@@ -43,10 +43,10 @@ jobs:
       - name: Shared style and kit check (mini-apps-shared)
         run: node .github/mini-style-check.mjs
       - name: Unit, API contract and storage tests
-        run: node --test --no-warnings tests/*.test.js
+        run: npm test
       - name: Smoke test in Chrome (editor, databases, tasks, shared list, offline)
         run: |
           npm install --prefer-offline --no-save --no-package-lock playwright-core@1
-          CHROME=$(which google-chrome) node .github/smoke.mjs
+          CHROME=$(which google-chrome) node --import ./tests/cf-shim.mjs .github/smoke.mjs
       - name: Wrangler dry run (Workers Builds only builds main)
         run: npx --yes --prefer-offline wrangler@4 deploy --dry-run --outdir /tmp/dry

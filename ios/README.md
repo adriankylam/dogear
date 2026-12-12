@@ -34,7 +34,7 @@ ios/scripts/bundle-web.sh       # copies public/ into ios/Web
 cd ios && xcodegen generate && open Dogear.xcodeproj
 ```
 
-To try it against your computer, run `node .github/serve.mjs` and link with a code made at
+To try it against your computer, run `node --import ./tests/cf-shim.mjs .github/serve.mjs` and link with a code made at
 http://localhost:8787/#/settings (localhost codes are allowed over http for testing).
 
 ## TestFlight
@@ -59,3 +59,16 @@ profile is kept anywhere. The build number is the workflow run number.
    text of the .p8 file, BEGIN and END lines included. Secrets never reach pull request runs.
 6. **Testers**: App Store Connect › the app › TestFlight › Internal Testing › + group, add
    yourself; install the TestFlight app on the iPhone.
+
+## Siri and Shortcuts
+
+`Dogear/TaskIntents.swift` adds two App Intents that work without opening the app (they use
+`/api/app/v1/quick/*` with the device link):
+
+- **Add a task**: "Hey Siri, add a task in Dogear", then say it ("Buy milk tomorrow 5pm #Home").
+  In the Shortcuts app it takes text, so a shortcut set to *Show in Share Sheet* can turn shared
+  text or a link into a task.
+- **Today's tasks**: "Hey Siri, today in Dogear" reads out what's due today and overdue.
+
+A Home Screen widget and a real share extension need an App Group shared with the app, which
+needs signing set up at archive time (later).
