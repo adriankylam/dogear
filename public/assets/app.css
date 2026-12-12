@@ -621,3 +621,19 @@ html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-
 .tk-column .tk-item { background: var(--mini-bg, #fff); border: 1px solid var(--mini-line); border-radius: 8px; margin-bottom: 6px; padding-left: 8px; }
 .tk-column .tk-grip { left: auto; right: 30px; top: 8px; }
 .tk-newcol { background: transparent; }
+
+/* ---------- Tasks: deadlines, reminders, comments ---------- */
+.tk-deadline { color: var(--mini-muted); }
+.tk-deadline.today { color: #b7791f; }
+.tk-deadline.overdue { color: var(--bad); }
+.tk-d-remind { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 2px; }
+.tk-d-remind-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.tk-remind { cursor: pointer; border: 1px solid var(--mini-line); background: transparent; font: inherit; font-size: 12px; }
+.tk-remind.on { background: color-mix(in srgb, var(--mini-accent, #3b6fd8) 15%, transparent); border-color: var(--mini-accent, #3b6fd8); color: var(--mini-text); }
+.tk-comments { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.tk-comments li { border: 1px solid var(--mini-line); border-radius: 8px; padding: 6px 10px; }
+.tk-c-head { display: flex; align-items: center; gap: 6px; }
+.tk-c-head .icon-btn { margin-left: auto; }
+.tk-c-body { white-space: normal; overflow-wrap: anywhere; font-size: 14px; margin-top: 2px; }
+.tk-d-addcomment { display: flex; gap: 8px; align-items: flex-end; }
+.tk-d-addcomment textarea { flex: 1; font: inherit; padding: 6px 8px; border: 1px solid var(--mini-line); border-radius: 8px; background: transparent; color: inherit; resize: vertical; }

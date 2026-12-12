@@ -134,3 +134,40 @@ test('sections, board view and favourites', async () => {
   assert.equal(r.data.sections.length, 0);
   assert.equal(r.data.tasks.length, 0);
 });
+
+test('deadlines, durations, several reminders and comments', async () => {
+  const env = freshEnv();
+  const api = client(env);
+  const at = Date.now() + 3600e3;
+  let r = await api('POST', '/api/v1/tasks/batch', {
+    tasks: [task('task00001', { due: '2027-01-04', time: '10:00', deadline: '2027-01-08', duration: 45, reminders: [30, 0, 30], remind_times: [at, at - 1800e3] })],
+    comments: [{ id: 'cmnt00001', task_id: 'task00001', body: ' Called them, waiting to hear back ' }],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', '/api/v1/tasks');
+  const t = r.data.tasks[0];
+  assert.equal(t.deadline, '2027-01-08');
+  assert.equal(t.duration, 45);
+  assert.deepEqual(t.reminders, [0, 30]);
+  assert.equal(t.remind_at, at - 1800e3); // the earlier reminder comes first
+  assert.equal(t.remind_times, undefined); // kept on the server only
+  assert.equal(r.data.comments.length, 1);
+  assert.equal(r.data.comments[0].body, 'Called them, waiting to hear back');
+  r = await api('POST', '/api/v1/tasks/batch', { tasks: [task('task00002', { duration: 0 })] });
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/v1/tasks/batch', { comments: [{ id: 'cmnt00002', task_id: 'nothere01', body: 'x' }] });
+  assert.equal(r.status, 400);
+
+  // The reminder clock moves on to the next reminder after sending one.
+  const { nextTime, remindLabel } = await import('../src/reminders.js');
+  assert.equal(nextTime(JSON.stringify([at - 1800e3, at]), at - 1800e3), at);
+  assert.equal(nextTime(JSON.stringify([at - 1800e3, at]), at), null);
+  assert.equal(remindLabel({ time: '10:00', remind_at: at - 1800e3, remind_times: JSON.stringify([at - 1800e3, at]), reminders: '[0,30]' }), 'In 30 min, at 10:00');
+  assert.equal(remindLabel({ time: '10:00', remind_at: at, remind_times: JSON.stringify([at - 1800e3, at]), reminders: '[0,30]' }), null);
+
+  // Deleting the task deletes its comments.
+  const since = r.data.now || Date.now() - 1000;
+  r = await api('POST', '/api/v1/tasks/batch', { delete: ['task00001'] });
+  r = await api('GET', '/api/v1/tasks');
+  assert.equal(r.data.comments.length, 0);
+});

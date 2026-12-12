@@ -186,6 +186,26 @@ export const MIGRATIONS = [
       WHEN new.space_id <> old.space_id BEGIN
       UPDATE sections SET space_id = new.space_id, updated_at = new.updated_at WHERE project_id = new.id; END`,
   ],
+  // 10: deadlines (apart from the do date), durations, several reminders per task (minutes before
+  // the time; remind_times are the moments, worked out where the task was saved), and comments.
+  [
+    `ALTER TABLE tasks ADD COLUMN deadline TEXT`,
+    `ALTER TABLE tasks ADD COLUMN duration INTEGER`,
+    `ALTER TABLE tasks ADD COLUMN reminders TEXT`,
+    `ALTER TABLE tasks ADD COLUMN remind_times TEXT`,
+    `CREATE TABLE IF NOT EXISTS task_comments (
+      id TEXT PRIMARY KEY, task_id TEXT NOT NULL, space_id TEXT NOT NULL DEFAULT 'personal-owner',
+      user_id TEXT NOT NULL DEFAULT 'owner', author TEXT, body TEXT NOT NULL,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS task_comments_space ON task_comments(space_id, updated_at)`,
+    `CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(task_id)`,
+    // Comments go where their task goes.
+    `CREATE TRIGGER IF NOT EXISTS tasks_space_comments AFTER UPDATE OF space_id ON tasks
+      WHEN new.space_id <> old.space_id BEGIN
+      UPDATE task_comments SET space_id = new.space_id, updated_at = new.updated_at WHERE task_id = new.id; END`,
+    `CREATE TRIGGER IF NOT EXISTS tasks_comments_ad AFTER DELETE ON tasks BEGIN
+      DELETE FROM task_comments WHERE task_id = old.id; END`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once

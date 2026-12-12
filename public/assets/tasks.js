@@ -19,6 +19,7 @@ class TaskStore extends EventTarget {
     this.tasks = new Map();
     this.projects = new Map();
     this.sections = new Map();
+    this.comments = new Map();
     this.since = 0;
     this.outbox = [];
     this.ready = this.load();
@@ -35,6 +36,7 @@ class TaskStore extends EventTarget {
       for (const t of saved.tasks || []) this.tasks.set(t.id, t);
       for (const p of saved.projects || []) this.projects.set(p.id, p);
       for (const x of saved.sections || []) this.sections.set(x.id, x);
+      for (const x of saved.comments || []) this.comments.set(x.id, x);
     }
     this.outbox = (await kvGet('tasks:outbox')) || [];
     this.emit();
@@ -46,7 +48,7 @@ class TaskStore extends EventTarget {
 
   save() {
     clearTimeout(this.saveT);
-    this.saveT = setTimeout(() => kvSet('tasks:list', { since: this.since, tasks: [...this.tasks.values()], projects: [...this.projects.values()], sections: [...this.sections.values()] }), 200);
+    this.saveT = setTimeout(() => kvSet('tasks:list', { since: this.since, tasks: [...this.tasks.values()], projects: [...this.projects.values()], sections: [...this.sections.values()], comments: [...this.comments.values()] }), 200);
   }
 
   async sync() {
@@ -54,13 +56,14 @@ class TaskStore extends EventTarget {
     this.syncing = true;
     try {
       const r = await api('GET', `/api/v1/tasks?since=${this.since}`);
-      if (r.full) { this.tasks.clear(); this.projects.clear(); this.sections.clear(); }
+      if (r.full) { this.tasks.clear(); this.projects.clear(); this.sections.clear(); this.comments.clear(); }
       // Local changes still waiting to be sent win over what the server had.
       const waiting = new Set(this.outbox.map((o) => o.id));
       for (const t of r.tasks) if (!waiting.has(t.id)) this.tasks.set(t.id, t);
       for (const p of r.projects) if (!waiting.has(p.id)) this.projects.set(p.id, p);
       for (const x of r.sections || []) if (!waiting.has(x.id)) this.sections.set(x.id, x);
-      for (const id of r.gone) { this.tasks.delete(id); this.projects.delete(id); this.sections.delete(id); }
+      for (const x of r.comments || []) if (!waiting.has(x.id)) this.comments.set(x.id, x);
+      for (const id of r.gone) { this.tasks.delete(id); this.projects.delete(id); this.sections.delete(id); this.comments.delete(id); }
       this.since = r.now;
       this.save();
       this.emit();
@@ -83,7 +86,7 @@ class TaskStore extends EventTarget {
     if (this.flushing || !this.outbox.length || !navigator.onLine) return;
     this.flushing = true;
     const batch = this.outbox.slice(0, 200);
-    const body = { tasks: [], projects: [], sections: [], delete: [], deleteProjects: [], deleteSections: [] };
+    const body = { tasks: [], projects: [], sections: [], comments: [], delete: [], deleteProjects: [], deleteSections: [], deleteComments: [] };
     for (const o of batch) {
       if (o.kind === 'task') { const t = this.tasks.get(o.id); if (t) body.tasks.push({ ...t, _restored: o.restored || undefined }); }
       if (o.kind === 'project') { const p = this.projects.get(o.id); if (p) body.projects.push(p); }
@@ -91,6 +94,8 @@ class TaskStore extends EventTarget {
       if (o.kind === 'deleteProject') body.deleteProjects.push(o.id);
       if (o.kind === 'section') { const x = this.sections.get(o.id); if (x) body.sections.push(x); }
       if (o.kind === 'deleteSection') body.deleteSections.push(o.id);
+      if (o.kind === 'comment') { const x = this.comments.get(o.id); if (x) body.comments.push(x); }
+      if (o.kind === 'deleteComment') body.deleteComments.push(o.id);
     }
     try {
       await api('POST', '/api/v1/tasks/batch', body);
@@ -118,8 +123,12 @@ class TaskStore extends EventTarget {
     t.path = t.project_id ? this.pathOf(t.project_id) : [];
     // A section belongs to one collection: moving the task elsewhere takes it out of the section.
     if (t.section_id) { const sec = this.sections.get(t.section_id); if (!sec || (sec.project_id || null) !== (t.project_id || null)) t.section_id = null; }
-    // A reminder at the task's time, in this device's time zone (sent by the server's reminder clock).
-    t.remind_at = t.due && t.time && !t.done_at ? new Date(`${t.due}T${t.time}:00`).getTime() : null;
+    // Reminders at the task's time and/or some minutes before, in this device's time zone (sent by
+    // the server's reminder clock). No list means one at the time; an empty list means none.
+    const at = t.due && t.time && !t.done_at ? new Date(`${t.due}T${t.time}:00`).getTime() : null;
+    const mins = Array.isArray(t.reminders) ? t.reminders : [0];
+    t.remind_times = at ? mins.map((m) => at - m * 60000).sort((a, b) => a - b) : [];
+    t.remind_at = t.remind_times.find((x) => x > Date.now()) ?? t.remind_times[t.remind_times.length - 1] ?? null;
     this.tasks.set(t.id, t);
     this.queue({ kind: 'task', id: t.id, restored });
     return t;
@@ -157,6 +166,7 @@ class TaskStore extends EventTarget {
 
   remove(id) {
     const gone = [id, ...this.subtasks(id, true).map((t) => t.id)];
+    for (const c of [...this.comments.values()]) if (gone.includes(c.task_id)) this.comments.delete(c.id);
     const removed = gone.map((x) => this.tasks.get(x)).filter(Boolean);
     for (const x of gone) { this.tasks.delete(x); this.queue({ kind: 'delete', id: x }); }
     return removed;
@@ -186,6 +196,16 @@ class TaskStore extends EventTarget {
     const below = new Set(this.below(id));
     for (const t of this.list((x) => below.has(x.project_id))) { t.path = this.pathOf(t.project_id); }
   }
+
+  // ----- Comments -----
+  commentsOf(taskId) { return [...this.comments.values()].filter((c) => c.task_id === taskId).sort((a, b) => a.created_at - b.created_at); }
+  addComment(taskId, body) {
+    const c = { id: newId(), task_id: taskId, body, user_id: store.user ? store.user.id : 'owner', author: null, created_at: Date.now(), updated_at: Date.now() };
+    this.comments.set(c.id, c);
+    this.queue({ kind: 'comment', id: c.id });
+    return c;
+  }
+  removeComment(id) { this.comments.delete(id); this.queue({ kind: 'deleteComment', id }); }
 
   // ----- Sections (inside a collection, or the Inbox with project_id null) -----
   sectionsOf(projectId) { return [...this.sections.values()].filter((x) => (x.project_id || null) === (projectId || null)).sort(byPos); }
@@ -341,16 +361,18 @@ function render() {
   if (view === 'main') {
     // One list: overdue, today, then the days coming up that have something, then later.
     // Drag a task onto another day to move it there.
-    const overdue = tasks.open((t) => t.due && t.due < d && !t.parent_id).sort(byDue);
+    // A task with only a deadline shows on its deadline day.
+    const when = (t) => t.due || t.deadline;
+    const overdue = tasks.open((t) => when(t) && when(t) < d && !t.parent_id).sort(byDue);
     if (overdue.length) sections.push({ title: 'Overdue', tasks: overdue, action: '<button type="button" class="btn ghost small" data-act="reschedule">Move to today</button>', overdue: true });
     const dayLabel = (day) => parseDay(day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
-    sections.push({ title: `Today · ${dayLabel(d)}`, tasks: tasks.open((t) => t.due === d && !t.parent_id).sort(byDue), add: { due: d }, addIn: true, zone: { due: d } });
+    sections.push({ title: `Today · ${dayLabel(d)}`, tasks: tasks.open((t) => when(t) === d && !t.parent_id).sort(byDue), add: { due: d }, addIn: true, zone: { due: d } });
     for (let i = 1; i < 14; i++) {
       const day = addDays(d, i);
-      const list = tasks.open((t) => t.due === day && !t.parent_id).sort(byDue);
+      const list = tasks.open((t) => when(t) === day && !t.parent_id).sort(byDue);
       if (list.length || i === 1) sections.push({ title: i === 1 ? `Tomorrow · ${dayLabel(day)}` : dayLabel(day), tasks: list, add: { due: day }, addIn: true, compact: !list.length, zone: { due: day } });
     }
-    const later = tasks.open((t) => t.due && t.due >= addDays(d, 14) && !t.parent_id).sort(byDue);
+    const later = tasks.open((t) => when(t) && when(t) >= addDays(d, 14) && !t.parent_id).sort(byDue);
     if (later.length) sections.push({ title: 'Later', tasks: later });
   } else if (view === 'inbox' || view === 'p') {
     const base = here ? { project_id: here } : {};
@@ -475,6 +497,10 @@ function chipsFor(parsed) {
   const out = [];
   if (parsed.due) out.push(`<span class="tk-chip due${parsed.due < today() ? ' overdue' : ''}">${ICONS.calendar}${esc(dueLabel(parsed.due))}${parsed.time ? ` ${esc(timeLabel(parsed.time))}` : ''}</span>`);
   if (parsed.repeat) out.push(`<span class="tk-chip">🔁 ${esc(repeatLabel(parsed.repeat))}</span>`);
+  if (parsed.deadline) out.push(`<span class="tk-chip">⚑ ${esc(dueLabel(parsed.deadline))}</span>`);
+  if (parsed.duration) out.push(`<span class="tk-chip">⏱ ${esc(durationLabel(parsed.duration))}</span>`);
+  if (parsed.reminders) out.push(`<span class="tk-chip">🔔 ${esc(parsed.reminders.map(reminderLabel).join(', '))}</span>`);
+  if (parsed.section) out.push(`<span class="tk-chip">/ ${esc(parsed.section)}</span>`);
   if (parsed.project) out.push(`<span class="tk-chip"># ${esc(typeof parsed.project === 'string' ? tasks.projects.get(parsed.project)?.name || '' : `${parsed.project.name} (new)`)}</span>`);
   for (const l of parsed.labels) out.push(`<span class="tk-chip">@${esc(l)}</span>`);
   if (parsed.priority < 4) out.push(`<span class="tk-chip p${parsed.priority}">P${parsed.priority}</span>`);
@@ -487,15 +513,25 @@ export function quickAdd(text, defaults = {}) {
   if (!parsed.title) return null;
   let project = defaults.project_id || null;
   if (parsed.project) project = typeof parsed.project === 'string' ? parsed.project : tasks.addProject(parsed.project.name).id;
+  // "/Name" puts it in that section of its collection (made if it isn't there yet).
+  let section = project === (defaults.project_id || null) ? defaults.section_id || null : null;
+  if (parsed.section) {
+    const want = parsed.section.toLowerCase();
+    const hit = tasks.sectionsOf(project).find((x) => x.name.toLowerCase() === want || x.name.toLowerCase().replace(/\s+/g, '') === want.replace(/\s+/g, ''));
+    section = (hit || tasks.addSection(project, parsed.section)).id;
+  }
   const t = tasks.add({
     title: parsed.title,
+    deadline: parsed.deadline || defaults.deadline || null,
+    duration: parsed.duration || null,
+    ...(parsed.reminders ? { reminders: parsed.reminders } : {}),
     due: parsed.due || defaults.due || null,
     time: parsed.time,
     repeat: parsed.repeat,
     priority: parsed.priority,
     labels: [...new Set([...(defaults.labels || []), ...parsed.labels])],
     project_id: project,
-    section_id: project === (defaults.project_id || null) ? defaults.section_id || null : null,
+    section_id: section,
     parent_id: defaults.parent_id || null,
   });
   return t;
@@ -507,7 +543,12 @@ function rowHtml(t, { view, tree, depth = 0, drag = false } = {}) {
   const openKids = kids.filter((k) => !k.done_at);
   const proj = t.project_id && tasks.projects.get(t.project_id);
   const meta = [];
-  if (t.due) meta.push(`<span class="tk-due${t.due < d && !t.done_at ? ' overdue' : t.due === d ? ' today' : ''}">${ICONS.calendar}${esc(dueLabel(t.due, d))}${t.time ? ` ${esc(timeLabel(t.time))}` : ''}</span>`);
+  if (t.due) meta.push(`<span class="tk-due${t.due < d && !t.done_at ? ' overdue' : t.due === d ? ' today' : ''}">${ICONS.calendar}${esc(dueLabel(t.due, d))}${t.time ? ` ${esc(timeLabel(t.time))}${t.duration ? `–${esc(timeLabel(endTime(t.time, t.duration)))}` : ''}` : ''}</span>`);
+  if (t.duration && !t.time) meta.push(`<span title="Takes ${esc(durationLabel(t.duration))}">⏱ ${esc(durationLabel(t.duration))}</span>`);
+  if (t.deadline) meta.push(`<span class="tk-deadline${t.deadline < d && !t.done_at ? ' overdue' : t.deadline === d ? ' today' : ''}" title="Deadline">⚑ ${esc(dueLabel(t.deadline, d))}</span>`);
+  if (t.time && Array.isArray(t.reminders) && (t.reminders.length > 1 || t.reminders[0] > 0)) meta.push(`<span title="${esc(t.reminders.map(reminderLabel).join(', '))}">🔔${t.reminders.length > 1 ? ` ${t.reminders.length}` : ''}</span>`);
+  const nComments = tasks.commentsOf(t.id).length;
+  if (nComments) meta.push(`<span title="Comments">💬 ${nComments}</span>`);
   if (t.repeat) meta.push(`<span title="${esc(repeatLabel(t.repeat))}">🔁</span>`);
   if (kids.length) meta.push(`<span>☑ ${kids.length - openKids.length}/${kids.length}</span>`);
   if (t.notes) meta.push('<span title="Has notes">📝</span>');
@@ -527,6 +568,16 @@ function rowHtml(t, { view, tree, depth = 0, drag = false } = {}) {
   const show = kids.filter((k) => mounted.showDone || !k.done_at);
   return row + show.map((k) => rowHtml(k, { view, tree, depth: depth + 1, drag })).join('');
 }
+
+function endTime(time, mins) {
+  const [hh, mm] = time.split(':').map(Number);
+  const m = (hh * 60 + mm + mins) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+export function durationLabel(m) { return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`; }
+export function reminderLabel(m) { return m === 0 ? 'At the time' : m % 1440 === 0 ? `${m / 1440} day${m === 1440 ? '' : 's'} before` : m % 60 === 0 ? `${m / 60} h before` : `${m} min before`; }
+const REMINDER_CHOICES = [0, 5, 10, 15, 30, 60, 120, 1440];
+const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 
 function linkify(text) {
   return esc(text).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)"']/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)}</a>`);
@@ -571,7 +622,7 @@ function wire(el) {
     if (act === 'nested') { const id = mounted.view === 'p' ? mounted.param : null; setNestedShown(id, !nestedShown(id)); render(); }
     if (act === 'reschedule') {
       const d = today();
-      for (const t of tasks.open((x) => x.due && x.due < d)) tasks.update(t.id, { due: d });
+      for (const t of tasks.open((x) => (x.due || x.deadline) && (x.due || x.deadline) < d)) tasks.update(t.id, { due: d });
       toast('Moved to today');
     }
     if (act === 'addin') {
@@ -787,10 +838,16 @@ export function openTask(id, { focusSub = false } = {}) {
       <label>Priority<select class="tk-d-priority">${[1, 2, 3, 4].map((n) => `<option value="${n}">${PRIORITY[n]}</option>`).join('')}</select></label>
       <label>Collection<select class="tk-d-project"><option value="">📥 Inbox</option>${tasks.flatTree().map(({ p, depth }) => `<option value="${esc(p.id)}">${'\u00a0\u00a0\u00a0'.repeat(depth)}${esc(p.name)}</option>`).join('')}</select></label>
       <label>Labels<input class="tk-d-labels" placeholder="shops, work"></label>
+      <label>Deadline<input type="date" class="tk-d-deadline"></label>
+      <label>Takes<select class="tk-d-duration"><option value="">No set time</option>${DURATIONS.map((m) => `<option value="${m}">${durationLabel(m)}</option>`).join('')}</select></label>
     </div>
+    <div class="tk-d-remind"><span class="muted small">Reminders</span><span class="tk-d-remind-chips"></span></div>
     <h3 class="tk-d-h">Subtasks</h3>
     <ul class="tk-list tk-d-subs"></ul>
     <form class="tk-quick inline tk-d-addsub" autocomplete="off"><span class="tk-quick-plus">${ICONS.plus}</span><input placeholder="Add a subtask" aria-label="Add a subtask"></form>
+    <h3 class="tk-d-h">Comments</h3>
+    <ul class="tk-comments"></ul>
+    <form class="tk-d-addcomment" autocomplete="off"><textarea rows="2" placeholder="Add a comment" aria-label="Add a comment"></textarea><button class="btn small" type="submit">Comment</button></form>
     <div class="tk-d-foot muted small"><span class="tk-d-when"></span><button type="button" class="btn small danger" data-act="delete">${ICONS.trash} Delete</button></div>
   </dialog>`);
   document.body.append(el);
@@ -808,6 +865,17 @@ export function openTask(id, { focusSub = false } = {}) {
     rep.value = cur.repeat || '';
     q('.tk-d-priority').value = String(cur.priority);
     q('.tk-d-project').value = cur.project_id || '';
+    q('.tk-d-deadline').value = cur.deadline || '';
+    const dur = q('.tk-d-duration');
+    if (cur.duration && !dur.querySelector(`option[value="${cur.duration}"]`)) dur.append(h(`<option value="${cur.duration}">${esc(durationLabel(cur.duration))}</option>`));
+    dur.value = cur.duration ? String(cur.duration) : '';
+    const mins = Array.isArray(cur.reminders) ? cur.reminders : [0];
+    q('.tk-d-remind-chips').innerHTML = cur.time
+      ? [...new Set([...REMINDER_CHOICES, ...mins])].sort((a, b) => a - b).map((m) => `<button type="button" class="tk-chip tk-remind${mins.includes(m) ? ' on' : ''}" data-act="remind" data-remind="${m}" aria-pressed="${mins.includes(m)}">${esc(reminderLabel(m))}</button>`).join('')
+      : '<span class="muted small">Give the task a time to get reminders.</span>';
+    const me = store.user ? store.user.id : 'owner';
+    const owner = store.isOwner !== false;
+    q('.tk-comments').innerHTML = tasks.commentsOf(id).map((c) => `<li data-comment="${esc(c.id)}"><div class="tk-c-head"><b>${esc(c.user_id === me ? 'You' : c.author || 'Someone')}</b> <span class="muted small">${esc(new Date(c.created_at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</span>${c.user_id === me || owner ? `<button type="button" class="icon-btn tiny" data-act="delcomment" aria-label="Delete comment">${ICONS.trash}</button>` : ''}</div><div class="tk-c-body">${linkify(c.body).replace(/\n/g, '<br>')}</div></li>`).join('');
     if (document.activeElement !== q('.tk-d-labels')) q('.tk-d-labels').value = (cur.labels || []).join(', ');
     const top = q('.tk-detail-top .tk-check');
     top.className = `tk-check p${cur.priority}`;
@@ -839,6 +907,8 @@ export function openTask(id, { focusSub = false } = {}) {
     if (e.target.matches('.tk-d-time')) tasks.update(id, { time: e.target.value || null });
     if (e.target.matches('.tk-d-repeat')) tasks.update(id, { repeat: e.target.value || null, due: cur.due || (e.target.value ? today() : null) });
     if (e.target.matches('.tk-d-priority')) tasks.update(id, { priority: Number(e.target.value) });
+    if (e.target.matches('.tk-d-deadline')) tasks.update(id, { deadline: e.target.value || null });
+    if (e.target.matches('.tk-d-duration')) tasks.update(id, { duration: e.target.value ? Number(e.target.value) : null });
     if (e.target.matches('.tk-d-project')) {
       const project_id = e.target.value || null;
       tasks.update(id, { project_id });
@@ -848,6 +918,12 @@ export function openTask(id, { focusSub = false } = {}) {
   });
   q('.tk-d-title').addEventListener('input', (e) => autosize(e.target));
   q('.tk-d-title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); q('.tk-d-notes').focus(); } });
+  q('.tk-d-addcomment').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ta = $('textarea', e.target);
+    if (ta.value.trim()) { tasks.addComment(id, ta.value.trim()); ta.value = ''; }
+  });
+  q('.tk-d-addcomment textarea').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); q('.tk-d-addcomment').requestSubmit(); } });
   q('.tk-d-addsub').addEventListener('submit', (e) => {
     e.preventDefault();
     const i = $('input', e.target);
@@ -860,6 +936,14 @@ export function openTask(id, { focusSub = false } = {}) {
     if (!btn) return;
     const sub = btn.closest('.tk-item');
     if (btn.dataset.act === 'close') closeDetail();
+    if (btn.dataset.remind != null) {
+      const cur = tasks.tasks.get(id);
+      const m = Number(btn.dataset.remind);
+      const now = Array.isArray(cur.reminders) ? cur.reminders : [0];
+      const next = now.includes(m) ? now.filter((x) => x !== m) : [...now, m].sort((a, b) => a - b).slice(-5);
+      tasks.update(id, { reminders: next });
+    }
+    if (btn.dataset.act === 'delcomment') { const li = btn.closest('[data-comment]'); if (li) tasks.removeComment(li.dataset.comment); }
     if (btn.dataset.act === 'delete' && !sub) deleteWithUndo(id);
     if (btn.dataset.act === 'check') completeWithUndo(sub ? sub.dataset.id : id);
     if (btn.dataset.act === 'open' && sub) openTask(sub.dataset.id);

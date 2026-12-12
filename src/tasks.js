@@ -6,7 +6,7 @@
 import { json, error } from './lib/http.js';
 import { access, inSpaces } from './roles.js';
 
-export const TASK_LIMITS = { tasks: 20000, projects: 300, sections: 1500, batch: 200, title: 1000, notes: 20000, labels: 20 };
+export const TASK_LIMITS = { tasks: 20000, projects: 300, sections: 1500, comments: 50000, comment: 10000, reminders: 5, batch: 200, title: 1000, notes: 20000, labels: 20 };
 const ID = /^[A-Za-z0-9_-]{8,40}$/;
 const POS = /^[0-9A-Za-z]{1,64}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -15,14 +15,17 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const REPEAT = /^every (\d{1,3} )?(day|week|month|year)s?$|^every weekday$|^every ((mon|tue|wed|thu|fri|sat|sun),?)+$/;
 const COLORS = new Set(['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
 
-const TASK_COLS = 'id, space_id, assignee, project_id, section_id, path, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, remind_at, created_at, updated_at';
+const TASK_COLS = 'id, space_id, assignee, project_id, section_id, path, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, remind_at, deadline, duration, reminders, remind_times, created_at, updated_at';
 
 function taskOut(r) {
   let labels = [];
   let path = [];
   try { labels = JSON.parse(r.labels || '[]'); } catch { /* keep empty */ }
   try { path = JSON.parse(r.path || '[]'); } catch { /* keep empty */ }
-  return { ...r, labels, path: Array.isArray(path) ? path : [] };
+  let reminders = null;
+  try { reminders = r.reminders ? JSON.parse(r.reminders) : null; } catch { /* none */ }
+  const { remind_times: _times, ...rest } = r;
+  return { ...rest, labels, path: Array.isArray(path) ? path : [], reminders };
 }
 
 // ----- Collections inside collections -----
@@ -96,6 +99,16 @@ export function cleanTask(t, now) {
   if (t.due != null && !DAY.test(String(t.due))) return { err: 'due must be YYYY-MM-DD' };
   if (t.time != null && !TIME.test(String(t.time))) return { err: 'time must be HH:MM' };
   if (t.time != null && t.due == null) return { err: 'A time needs a date' };
+  if (t.deadline != null && !DAY.test(String(t.deadline))) return { err: 'deadline must be YYYY-MM-DD' };
+  if (t.duration != null && !(Number.isInteger(Number(t.duration)) && Number(t.duration) > 0 && Number(t.duration) <= 24 * 60)) return { err: 'duration must be 1 to 1440 minutes' };
+  // Reminders: minutes before the task's time (0 = at the time), at most 5, up to 4 weeks before.
+  let reminders = null;
+  if (t.reminders != null) {
+    if (!Array.isArray(t.reminders) || t.reminders.length > TASK_LIMITS.reminders || !t.reminders.every((m) => Number.isInteger(m) && m >= 0 && m <= 40320)) return { err: 'reminders must be up to 5 numbers of minutes before (0 to 40320)' };
+    reminders = [...new Set(t.reminders)].sort((a, b) => a - b);
+  }
+  const soon = (x) => Number.isFinite(Number(x)) && x && Math.abs(Number(x) - now) < 5 * 365 * 86400e3;
+  const times = !t.done_at && Array.isArray(t.remind_times) ? [...new Set(t.remind_times.filter(soon).map((x) => Math.round(Number(x))))].sort((a, b) => a - b).slice(0, TASK_LIMITS.reminders) : [];
   if (t.repeat != null && !REPEAT.test(String(t.repeat))) return { err: 'repeat is not one Dogear understands' };
   if (t.repeat != null && t.due == null) return { err: 'A repeating task needs a date' };
   const priority = t.priority == null ? 4 : Number(t.priority);
@@ -112,7 +125,12 @@ export function cleanTask(t, now) {
       section_id: t.section_id || null,
       path: t.project_id ? JSON.stringify([String(t.project_id)]) : null, // filled in properly by the route
       // When to send a reminder (ms). Only for open tasks, and not years away.
-      remind_at: !t.done_at && Number.isFinite(Number(t.remind_at)) && t.remind_at && Math.abs(Number(t.remind_at) - now) < 5 * 365 * 86400e3 ? Math.round(Number(t.remind_at)) : null,
+      // The next reminder to send (the reminder clock moves it on to the next of remind_times).
+      remind_at: times.length ? (times.find((x) => x > now - 60000) ?? times[times.length - 1]) : !t.done_at && soon(t.remind_at) ? Math.round(Number(t.remind_at)) : null,
+      remind_times: times.length ? JSON.stringify(times) : null,
+      reminders: reminders ? JSON.stringify(reminders) : null,
+      deadline: t.deadline || null,
+      duration: t.duration != null ? Number(t.duration) : null,
       created_at: Math.min(Number(t.created_at) || now, now), updated_at: now,
     },
   };
@@ -159,20 +177,22 @@ export const taskRoutes = {
     const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
     const t = Date.now();
     const S = inSpaces('space_id', (await access(env, ctx)).ids);
-    const [tasks, projects, gone, sections] = since
+    const [tasks, projects, gone, sections, comments] = since
       ? await Promise.all([
         db.prepare(`SELECT ${TASK_COLS} FROM tasks WHERE ${S.sql} AND updated_at >= ?`).bind(...S.binds, since - 2000).all(),
         db.prepare(`SELECT * FROM projects WHERE ${S.sql} AND updated_at >= ?`).bind(...S.binds, since - 2000).all(),
         db.prepare(`SELECT id FROM gone WHERE at >= ? AND (space_id IS NULL OR ${S.sql})`).bind(since - 2000, ...S.binds).all(),
         db.prepare(`SELECT * FROM sections WHERE ${S.sql} AND updated_at >= ?`).bind(...S.binds, since - 2000).all(),
+        db.prepare(`SELECT * FROM task_comments WHERE ${S.sql} AND updated_at >= ?`).bind(...S.binds, since - 2000).all(),
       ])
       : await Promise.all([
         db.prepare(`SELECT ${TASK_COLS} FROM tasks WHERE ${S.sql}`).bind(...S.binds).all(),
         db.prepare(`SELECT * FROM projects WHERE ${S.sql}`).bind(...S.binds).all(),
         Promise.resolve({ results: [] }),
         db.prepare(`SELECT * FROM sections WHERE ${S.sql}`).bind(...S.binds).all(),
+        db.prepare(`SELECT * FROM task_comments WHERE ${S.sql}`).bind(...S.binds).all(),
       ]);
-    return json({ now: t, full: !since, tasks: tasks.results.map(taskOut), projects: projects.results, sections: sections.results, gone: gone.results.map((r) => r.id) });
+    return json({ now: t, full: !since, tasks: tasks.results.map(taskOut), projects: projects.results, sections: sections.results, comments: comments.results, gone: gone.results.map((r) => r.id) });
   },
 
   // { tasks: [...], projects: [...], sections: [...], delete: [taskIds], deleteProjects: [projectIds], deleteSections: [sectionIds] }
@@ -186,8 +206,11 @@ export const taskRoutes = {
     const delProjects = Array.isArray(body.deleteProjects) ? body.deleteProjects.map(String) : [];
     const sections = Array.isArray(body.sections) ? body.sections : [];
     const delSections = Array.isArray(body.deleteSections) ? body.deleteSections.map(String) : [];
+    const comments = Array.isArray(body.comments) ? body.comments : [];
+    const delComments = Array.isArray(body.deleteComments) ? body.deleteComments.map(String) : [];
+    if (delComments.some((id) => !ID.test(id))) return error(400, 'bad_request', 'An id to delete is not valid');
     if (delSections.some((id) => !ID.test(id))) return error(400, 'bad_request', 'An id to delete is not valid');
-    if (tasks.length + projects.length + sections.length + del.length + delProjects.length + delSections.length > TASK_LIMITS.batch) return error(400, 'bad_request', `At most ${TASK_LIMITS.batch} changes at a time`);
+    if (tasks.length + projects.length + sections.length + del.length + delProjects.length + delSections.length + comments.length + delComments.length > TASK_LIMITS.batch) return error(400, 'bad_request', `At most ${TASK_LIMITS.batch} changes at a time`);
     if ([...del, ...delProjects].some((id) => !ID.test(id))) return error(400, 'bad_request', 'An id to delete is not valid');
     const t = Date.now();
     const a = await access(env, ctx);
@@ -198,7 +221,7 @@ export const taskRoutes = {
     const tree = await collectionsAbove(db, [...projects.map((p) => p && String(p.id)), ...projects.map((p) => p && p.parent_id), ...tasks.map((x) => x && x.project_id), ...sections.map((x) => x && x.project_id), ...delProjects].filter(Boolean).map(String));
     for (const [id, r] of tree) spaceOfProject.set(id, r.space_id);
     const moved = []; // collections whose place changed: what's inside them follows after the save
-    const taskIds = [...new Set([...tasks.map((x) => x && String(x.id)), ...del])].filter(Boolean);
+    const taskIds = [...new Set([...tasks.map((x) => x && String(x.id)), ...del, ...comments.map((c) => c && String(c.task_id))])].filter(Boolean);
     const spaceOfTask = new Map();
     for (let i = 0; i < taskIds.length; i += 90) {
       const ids = taskIds.slice(i, i + 90);
@@ -264,6 +287,29 @@ export const taskRoutes = {
         if (have.n + ids.length - known.n > TASK_LIMITS.sections) return error(507, 'full', `You can have up to ${TASK_LIMITS.sections} sections`);
       }
     }
+    // Comments: anyone who can edit the task's space may add one; only the writer edits or deletes
+    // their own (the owner of the space may delete any).
+    const me = a.user ? a.user.id : 'owner';
+    const myName = ctx && ctx.member ? (ctx.member.name || ctx.member.email) : null;
+    const commentRows = [];
+    const ownerOf = new Map();
+    const cIds = [...new Set([...comments.map((c) => c && String(c.id)), ...delComments])].filter((x) => ID.test(x));
+    for (let i = 0; i < cIds.length; i += 90) {
+      const ids = cIds.slice(i, i + 90);
+      const { results } = await db.prepare(`SELECT id, user_id, space_id, task_id FROM task_comments WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+      for (const r of results) ownerOf.set(r.id, r);
+    }
+    const newTaskSpace = new Map(tasks.filter((x) => x && x.id).map((x) => [String(x.id), true]));
+    for (const c of comments) {
+      if (!c || !ID.test(String(c.id || '')) || !ID.test(String(c.task_id || ''))) return error(400, 'bad_request', 'A comment needs an id and a task_id');
+      const body = String(c.body ?? '').trim().slice(0, TASK_LIMITS.comment);
+      if (!body) return error(400, 'bad_request', 'A comment needs some text');
+      const was = ownerOf.get(String(c.id));
+      if (was && was.user_id !== me) return error(403, 'not_yours', 'You can only change your own comments');
+      const sp = spaceOfTask.get(String(c.task_id));
+      if (!sp && !newTaskSpace.has(String(c.task_id))) return error(400, 'bad_request', 'The task for that comment was not found');
+      commentRows.push({ id: String(c.id), task_id: String(c.task_id), space_id: sp || null, user_id: me, author: myName, body, created_at: Math.min(Number(c.created_at) || t, t), updated_at: t });
+    }
     const rows = [];
     for (const x of tasks) {
       const { row, err } = cleanTask(x, t);
@@ -277,6 +323,15 @@ export const taskRoutes = {
       rows.push(row);
       stmts.push(upsert(db, 'tasks', row, row.project_id ? ['space_id'] : []));
       if (x._restored) stmts.push(db.prepare('DELETE FROM gone WHERE id = ?').bind(row.id)); // brought back with Undo
+    }
+    for (const c of commentRows) {
+      c.space_id = c.space_id || (rows.find((r) => r.id === c.task_id) || {}).space_id;
+      if (!c.space_id || !a.can(c.space_id, 'editor')) return readOnly();
+      stmts.push(upsert(db, 'task_comments', c, ['user_id', 'author']));
+    }
+    if (commentRows.length) {
+      const have = await db.prepare('SELECT COUNT(*) AS n FROM task_comments').first();
+      if (have.n + commentRows.length > TASK_LIMITS.comments) return error(507, 'full', `You can keep up to ${TASK_LIMITS.comments.toLocaleString()} comments`);
     }
     if (rows.length) {
       const tot = await db.prepare('SELECT tasks FROM totals WHERE id = 1').first();
@@ -309,6 +364,13 @@ export const taskRoutes = {
     for (const id of delAll) if (!spaceOfProject.has(id)) {
       const r = await db.prepare('SELECT space_id FROM projects WHERE id = ?').bind(id).first();
       if (r) spaceOfProject.set(id, r.space_id);
+    }
+    for (const id of delComments) {
+      const c = ownerOf.get(id);
+      if (!c) continue;
+      if (c.user_id !== me && a.role(c.space_id) !== 'owner') return error(403, 'not_yours', 'You can only delete your own comments');
+      stmts.push(db.prepare('DELETE FROM task_comments WHERE id = ?').bind(id));
+      stmts.push(db.prepare(GONE).bind(id, t, c.space_id));
     }
     // Deleting a section deletes its tasks (the page asks first).
     for (const id of delSections) {
