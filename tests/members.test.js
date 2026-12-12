@@ -99,3 +99,31 @@ test('a space a member makes is theirs; tasks follow the same rules', async () =
   assert.deepEqual(r.data.tasks.map((t) => t.id), ['taskfam001']);
   assert.deepEqual(r.data.projects.map((p) => p.id), ['projfam001']);
 });
+
+test('the tasks API (Kennel Today, Paws, Siri, API keys) shows only the owner\'s tasks', async () => {
+  const { env, owner, as } = setup();
+  const { listTasks, completeTask, listProjects } = await import('../src/taskapi.js');
+  await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
+  await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'kim@example.com', role: 'editor' });
+  const kim = as('kim@example.com');
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Melbourne' });
+  let r = await kim('POST', '/api/v1/tasks/batch', { projects: [{ id: 'projkim001', name: 'Kim private', pos: 'm' }],
+    tasks: [{ id: 'taskkim001', title: 'Kim secret', pos: 'm', due: today, project_id: 'projkim001' },
+      { id: 'taskfam001', title: 'Family bins', pos: 'n', due: today, project_id: null }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await kim('POST', '/api/v1/tasks/batch', { projects: [{ id: 'projfam001', name: 'Family jobs', pos: 'm', space_id: 'sp-family01' }],
+    tasks: [{ id: 'taskfam002', title: 'Shared, for nobody', pos: 'm', due: today, project_id: 'projfam001' },
+      { id: 'taskfam003', title: 'Shared, for Kim', pos: 'n', due: today, project_id: 'projfam001' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  await env.DB.prepare(`UPDATE tasks SET assignee = 'u_test1' WHERE id = 'taskfam003'`).run();
+  await owner('POST', '/api/v1/tasks/batch', { tasks: [{ id: 'taskown001', title: 'Adrian task', pos: 'm', due: today }] });
+
+  const list = await listTasks(env, { view: 'today' });
+  assert.deepEqual(list.tasks.map((t) => t.id).sort(), ['taskfam002', 'taskown001']);
+  const projects = await listProjects(env);
+  assert.deepEqual(projects.projects.map((p) => p.id), ['projfam001']);
+  const done = await completeTask(env, 'taskkim001');
+  assert.equal(done.err[0], 404);
+  r = await owner('GET', '/api/v1/quick/tasks?view=today');
+  assert.deepEqual(r.data.tasks.map((t) => t.id).sort(), ['taskfam002', 'taskown001']);
+});
