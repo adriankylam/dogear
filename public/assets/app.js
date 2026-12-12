@@ -176,6 +176,7 @@ async function peopleDialog(sp) {
       <label class="field">Access${roleSelect('role', 'editor')}</label></div>
       <p class="muted small">They sign in to Dogear with that email. Each person keeps their own private pages; only this space is shared.</p>
       <p><button type="button" class="btn primary" data-invite>Invite</button></p>
+      <div class="de-invite-note" hidden></div>
     </div>
     <div class="de-dialog-actions"><button class="btn" value="done">Done</button></div></form></dialog>`);
   document.body.append(d);
@@ -209,13 +210,28 @@ async function peopleDialog(sp) {
     const email = f.email.value.trim();
     if (!email) { f.email.focus(); return; }
     try {
-      await store.invite(sp.id, { email, name: f.name.value.trim(), role: f.role.value });
-      toast(`Invited ${email}`);
+      const name = f.name.value.trim();
+      await store.invite(sp.id, { email, name, role: f.role.value });
       f.email.value = ''; f.name.value = '';
+      showInviteNote(d, email, name, sp);
       render();
     } catch (err) { toast(`Not invited: ${err.message}`); }
   };
   render();
+}
+
+// Dogear can't send email yet (Cloudflare only mails verified addresses for free), so the
+// owner sends the invite themselves: a ready-made message with the link.
+function showInviteNote(d, email, name, sp) {
+  const box = $('.de-invite-note', d);
+  const text = `Hi${name ? ` ${name.split(' ')[0]}` : ''}, I've shared "${sp.name}" with you in Dogear, my notes app. Open ${location.origin}/ and sign in as ${email}. Your own pages stay private to you.`;
+  box.innerHTML = `<p class="small"><b>${esc(email)} is invited.</b> Dogear doesn't send an email, so send them this:</p>
+    <textarea readonly rows="4"></textarea>
+    <p><button type="button" class="btn" data-copy-invite>Copy message</button></p>`;
+  const ta = $('textarea', box);
+  ta.value = text;
+  box.hidden = false;
+  $('[data-copy-invite]', box).onclick = () => navigator.clipboard.writeText(text).then(() => toast('Copied'), () => { ta.select(); toast('Select and copy the message'); });
 }
 
 async function leaveSpace(sp) {
