@@ -64,3 +64,29 @@ final class ReminderTests: XCTestCase {
         XCTAssertEqual(Reminders.upcoming(s, now: now).map(\.id), ["a"])
     }
 }
+
+final class TaskIntentTests: XCTestCase {
+    func task(_ title: String, due: String?, time: String? = nil) -> QuickTask {
+        QuickTask(id: "t1234567", title: title, due: due, time: time, done: false, project: nil)
+    }
+
+    func testDecodesTheTasksAPI() throws {
+        let json = #"{"today":"2026-12-12","tz":"Australia/Melbourne","tasks":[{"id":"abc12345","title":"Bins","notes":"","due":"2026-12-12","time":"18:00","repeat":"every week","priority":1,"labels":["home"],"done":false,"project":{"id":"p1234567","name":"Home"},"url":"https://dogear.example.com/#/tasks/p/p1234567"}]}"#
+        let list = try JSONDecoder().decode(QuickList.self, from: Data(json.utf8))
+        XCTAssertEqual(list.tasks.first?.project?.name, "Home")
+        XCTAssertEqual(list.tasks.first?.time, "18:00")
+    }
+
+    func testSaysWhen() {
+        XCTAssertEqual(TaskWords.when(task("a", due: "2026-12-12", time: "17:00"), today: "2026-12-12"), "today at 17:00")
+        XCTAssertEqual(TaskWords.when(task("a", due: "2026-12-13"), today: "2026-12-12"), "tomorrow")
+        XCTAssertEqual(TaskWords.when(task("a", due: "2026-12-10"), today: "2026-12-12"), "overdue since Thu 10 Dec")
+        XCTAssertEqual(TaskWords.when(task("a", due: nil), today: "2026-12-12"), "")
+    }
+
+    func testSummary() {
+        XCTAssertEqual(TaskWords.summary(QuickList(today: "2026-12-12", tasks: [])), "Nothing is due today.")
+        let list = QuickList(today: "2026-12-12", tasks: [task("Westpac", due: "2026-12-10"), task("Bins", due: "2026-12-12")])
+        XCTAssertEqual(TaskWords.summary(list), "2 tasks today, 1 overdue. Westpac, Bins.")
+    }
+}
