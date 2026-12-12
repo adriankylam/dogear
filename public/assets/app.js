@@ -1142,6 +1142,8 @@ GET  /projects</pre></details></section>
 
 // ---------- Home ----------
 function showHome() {
+  // In the iPhone app the task list is home; the app itself picks any other first screen.
+  if (IN_APP) { go('/tasks'); return; }
   const last = localStorage.getItem('dogear:last');
   const lastPage = last && store.get(last);
   if (lastPage && !lastPage.trashed_at && store.spaceOf(lastPage) === store.space) { go(`/p/${last}`); return; }

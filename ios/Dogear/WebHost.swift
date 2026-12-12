@@ -41,19 +41,30 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         return view
     }
 
-    func configure(link: PairLink, session: Session) {
+    /// Starts the editor on first use. The first screen goes in the URL itself: setting
+    /// location.hash while the page is still loading is lost, and the editor then opened the
+    /// last notes page instead of the task list.
+    func configure(link: PairLink, session: Session, route: String? = nil) {
         self.session = session
         assets.link = link
         if !loaded {
             loaded = true
-            webView.load(URLRequest(url: Self.origin))
+            webView.load(URLRequest(url: Self.url(for: route)))
         }
+    }
+
+    static func url(for route: String?) -> URL {
+        guard let route, !route.isEmpty else { return origin }
+        let hash = route.hasPrefix("#") ? route : "#/p/\(route)"
+        return URL(string: hash, relativeTo: origin)!.absoluteURL
     }
 
     /// Shows a page (by id) or a route such as "#/tasks" in the editor.
     func show(route: String) {
         let hash = route.hasPrefix("#") ? route : "#/p/\(route)"
-        if webView.url == nil { webView.load(URLRequest(url: URL(string: hash, relativeTo: Self.origin)!)); return }
+        // Still loading: load straight to the route rather than racing the page's own start.
+        if webView.isLoading, webView.url?.fragment == String(hash.dropFirst()) { return }
+        if webView.url == nil || webView.isLoading { webView.load(URLRequest(url: Self.url(for: route))); return }
         webView.evaluateJavaScript("location.hash = \(Self.jsString(hash))")
     }
 
@@ -118,7 +129,7 @@ struct EditorView: UIViewRepresentable {
     func updateUIView(_ host: UIView, context: Context) {
         guard let link = session.link else { return }
         let web = WebHost.shared
-        web.configure(link: link, session: session)
+        web.configure(link: link, session: session, route: route)
         if web.webView.superview !== host {
             web.webView.removeFromSuperview()
             web.webView.translatesAutoresizingMaskIntoConstraints = false
