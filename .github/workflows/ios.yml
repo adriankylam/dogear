@@ -23,7 +23,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Pick the newest Xcode
         run: |
           XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
@@ -46,7 +46,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO -resultBundlePath build/tests.xcresult | tail -80
       - name: Keep the test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-test-results
           path: ios/build/tests.xcresult
@@ -75,7 +75,7 @@ jobs:
           else
             echo "::notice::TestFlight skipped: add APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (see ios/README.md)."
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.ready.outputs.ok == 'true'
       - name: Pick the newest Xcode
         if: steps.ready.outputs.ok == 'true'
