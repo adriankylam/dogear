@@ -373,7 +373,8 @@ function markActive() {
   $$('.de-ti.active', side).forEach((x) => x.classList.remove('active'));
   if (current && current.id) $$(`li[data-id="${current.id}"] > .de-ti`, side).forEach((x) => x.classList.add('active'));
   $$('[data-nav]', side).forEach((a) => a.classList.toggle('active', location.hash === `#/${a.dataset.nav}`));
-  if (location.hash === '#/tasks') $$('[data-nav="tasks/today"]', side).forEach((a) => a.classList.add('active'));
+  // Today and Upcoming are part of the main task list now.
+  if (/^#\/tasks\/(today|upcoming)$/.test(location.hash)) $$('[data-nav="tasks"]', side).forEach((a) => a.classList.add('active'));
 }
 
 side.addEventListener('click', (e) => {
@@ -857,7 +858,7 @@ async function importVikunja(file, includeDone) {
     await tasks.sync();
     const left = [out.skipped.attachments && `${out.skipped.attachments} attachment(s)`, out.skipped.assignees && `${out.skipped.assignees} assignee(s)`].filter(Boolean);
     toast(`Imported ${out.tasks} task(s) (${out.open} open) in ${out.projects} project(s)${left.length ? `. Not brought over: ${left.join(', ')}` : ''}`, { ms: 10000 });
-    go('/tasks/today');
+    go('/tasks');
   } catch (err) { toast(`Import failed: ${err.message}`, { ms: 10000 }); }
 }
 
@@ -1175,10 +1176,10 @@ let closeTasks = null;
 function showTasks(hash) {
   closeCurrent();
   const m = /^\/tasks(?:\/(today|upcoming|inbox|p|l))?(?:\/(.+))?$/.exec(hash) || [];
-  const view = m[1] || 'today';
+  const view = m[1] || 'main';
   const param = m[2] ? decodeURIComponent(m[2]) : null;
   if (view === 'p' && param && !tasks.projects.get(param) && tasks.projects.size) { location.hash = '#/tasks/inbox'; return; }
-  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><a class="de-crumb" href="#/tasks/today">✅ Tasks</a></nav></div><div class="tk-host"></div>`;
+  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><a class="de-crumb" href="#/tasks">✅ Tasks</a></nav></div><div class="tk-host"></div>`;
   closeTasks = mountTasks($('.tk-host', main), view, param);
   markActive();
 }

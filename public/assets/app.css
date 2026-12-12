@@ -499,6 +499,10 @@ html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-
 
 /* ---------- Tasks ---------- */
 .de-task-nav { border-top: 0; margin-top: 0; padding-top: 0; }
+/* Collections sit under the Inbox, each level a little further in. */
+.de-task-nav .tk-col > a { padding-left: calc(8px + var(--depth, 1) * 14px); }
+.tk-sec-title a { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; }
+.tk-sec-title a:hover { text-decoration: underline; }
 .tk-nav-icon { width: 18px; text-align: center; font-size: 13px; flex: none; }
 .tk-today { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1.6px solid currentColor; border-radius: 4px; font: 700 10px/1 var(--mini-font); }
 .tk-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--mini-muted)); flex: none; margin: 0 4px; }

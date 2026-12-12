@@ -50,7 +50,7 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
     }
 
-    /// Shows a page (by id) or a route such as "#/tasks/today" in the editor.
+    /// Shows a page (by id) or a route such as "#/tasks" in the editor.
     func show(route: String) {
         let hash = route.hasPrefix("#") ? route : "#/p/\(route)"
         if webView.url == nil { webView.load(URLRequest(url: URL(string: hash, relativeTo: Self.origin)!)); return }

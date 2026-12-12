@@ -45,7 +45,7 @@ targets:
             UIApplicationShortcutItemTitle: Add a task
             UIApplicationShortcutItemIconType: UIApplicationShortcutIconTypeAdd
           - UIApplicationShortcutItemType: com.adrianlam.dogear.today
-            UIApplicationShortcutItemTitle: Today
+            UIApplicationShortcutItemTitle: My tasks
             UIApplicationShortcutItemIconType: UIApplicationShortcutIconTypeDate
         CFBundleURLTypes:
           - CFBundleURLName: com.adrianlam.dogear.pair

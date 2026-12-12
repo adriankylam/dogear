@@ -145,7 +145,7 @@ struct SettingsView: View {
         content.title = "Test reminder"
         content.body = "Task reminders from Dogear look like this."
         content.sound = .default
-        content.userInfo = ["route": "#/tasks/today"]
+        content.userInfo = ["route": "#/tasks"]
         let req = UNNotificationRequest(identifier: "test-\(UUID().uuidString)", content: content,
                                         trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false))
         do {

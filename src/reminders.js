@@ -36,7 +36,7 @@ export class Reminders {
       ORDER BY remind_at LIMIT 20`).bind(sentUntil, now + 5000).all();
     for (const t of results) {
       if (now - t.remind_at > STALE_MS) continue;
-      await sendToAll(this.env, { title: t.title || 'Task', body: t.time ? `Due ${t.time}` : 'Due today', url: '/#/tasks/today', tag: `task-${t.id}`, task: t.id });
+      await sendToAll(this.env, { title: t.title || 'Task', body: t.time ? `Due ${t.time}` : 'Due today', url: '/#/tasks', tag: `task-${t.id}`, task: t.id });
     }
     const last = results.length === 20 ? results[results.length - 1].remind_at : now + 5000;
     await this.state.storage.put('sentUntil', last);

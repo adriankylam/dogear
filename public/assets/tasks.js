@@ -1,4 +1,5 @@
-// Tasks: Today, Upcoming, Inbox, projects and labels, with quick add ("Buy milk tomorrow 5pm #Home p1").
+// Tasks: the main list (overdue, today and coming up), the Inbox with collections inside it (and
+// collections inside those), and labels, with quick add ("Buy milk tomorrow 5pm #Home p1").
 // Every task is kept on this device (IndexedDB) and synced by "changed since"; changes wait in an
 // outbox when there's no signal. Server side: src/tasks.js.
 
@@ -108,6 +109,8 @@ class TaskStore extends EventTarget {
   // ----- Changes -----
   put(t, { restored = false } = {}) {
     t.updated_at = Date.now();
+    // Where it sits (its collection and the ones above it), kept with the task. The server checks it.
+    t.path = t.project_id ? this.pathOf(t.project_id) : [];
     // A reminder at the task's time, in this device's time zone (sent by the server's reminder clock).
     t.remind_at = t.due && t.time && !t.done_at ? new Date(`${t.due}T${t.time}:00`).getTime() : null;
     this.tasks.set(t.id, t);
@@ -156,15 +159,32 @@ class TaskStore extends EventTarget {
 
   putProject(p) { p.updated_at = Date.now(); this.projects.set(p.id, p); this.queue({ kind: 'project', id: p.id }); return p; }
 
-  addProject(name) {
-    const last = this.projectList(true).pop();
-    // A new project lives in the space the sidebar is showing (its tasks follow it there).
-    return this.putProject({ id: newId(), name, color: 'blue', icon: null, archived: 0, pos: posBetween(last ? last.pos : '', ''), created_at: Date.now(), ...(store.space ? { space_id: store.space } : {}) });
+  // A new collection: at the top (under the Inbox) or inside another one.
+  addProject(name, parentId = null) {
+    const parent = parentId && this.projects.get(parentId);
+    const last = this.children(parent ? parent.id : null, true).pop();
+    // A top-level collection lives in the space the sidebar is showing; one inside another lives
+    // in its parent's space (its tasks follow it there).
+    const space = parent ? parent.space_id : store.space;
+    return this.putProject({ id: newId(), name, parent_id: parent ? parent.id : null, color: parent ? parent.color : 'blue', icon: null, archived: 0, pos: posBetween(last ? last.pos : '', ''), created_at: Date.now(), ...(space ? { space_id: space } : {}) });
   }
 
+  // Puts a collection inside another (or at the top with null). Its tasks get their new path.
+  moveProject(id, parentId) {
+    const p = this.projects.get(id);
+    if (!p || id === parentId || (parentId && this.pathOf(parentId).includes(id))) return;
+    const parent = parentId && this.projects.get(parentId);
+    const last = this.children(parentId || null, true).filter((x) => x.id !== id).pop();
+    this.putProject({ ...p, parent_id: parentId || null, pos: posBetween(last ? last.pos : '', ''), ...(parent && parent.space_id ? { space_id: parent.space_id } : {}) });
+    const below = new Set(this.below(id));
+    for (const t of this.list((x) => below.has(x.project_id))) { t.path = this.pathOf(t.project_id); }
+  }
+
+  // Deleting a collection deletes the collections inside it, and all their tasks.
   removeProject(id) {
-    for (const t of this.list((x) => x.project_id === id)) this.tasks.delete(t.id);
-    this.projects.delete(id);
+    const below = new Set(this.below(id));
+    for (const t of this.list((x) => below.has(x.project_id))) this.tasks.delete(t.id);
+    for (const c of below) this.projects.delete(c);
     this.queue({ kind: 'deleteProject', id });
   }
 
@@ -176,6 +196,38 @@ class TaskStore extends EventTarget {
     return deep ? kids.flatMap((k) => [k, ...this.subtasks(k.id, true)]) : kids;
   }
   projectList(all = false) { return [...this.projects.values()].filter((p) => all || !p.archived).sort(byPos); }
+  // Collections directly inside `id` (null = the top, under the Inbox).
+  children(id, all = false) {
+    return this.projectList(all).filter((p) => (p.parent_id && this.projects.has(p.parent_id) ? p.parent_id : null) === (id || null));
+  }
+  // The collection and every one inside it (ids, nearest first).
+  below(id) {
+    const out = [id];
+    for (let i = 0; i < out.length && out.length < 400; i++) for (const c of this.children(out[i], true)) if (!out.includes(c.id)) out.push(c.id);
+    return out;
+  }
+  // [top, ..., id]
+  pathOf(id) {
+    const out = [];
+    let cur = id;
+    while (cur && !out.includes(cur) && out.length < 12) { out.unshift(cur); const p = this.projects.get(cur); cur = p ? p.parent_id : null; }
+    return out.filter((x) => this.projects.has(x));
+  }
+  pathLabel(id, from = null) {
+    const ids = this.pathOf(id);
+    const start = from ? ids.indexOf(from) + 1 : 0;
+    return ids.slice(start).map((x) => this.projects.get(x).name).join(' › ');
+  }
+  // Every collection as a flat list in tree order, with its depth (for menus and the sidebar).
+  flatTree(filter = () => true, id = null, depth = 0, out = []) {
+    if (depth > 10) return out;
+    for (const p of this.children(id)) {
+      if (depth === 0 && !filter(p)) continue;
+      out.push({ p, depth });
+      this.flatTree(filter, p.id, depth + 1, out);
+    }
+    return out;
+  }
   labels() {
     const n = new Map();
     for (const t of this.open()) for (const l of t.labels || []) n.set(l, (n.get(l) || 0) + 1);
@@ -184,6 +236,7 @@ class TaskStore extends EventTarget {
   counts() {
     const d = today();
     return {
+      main: this.open((t) => t.due && t.due <= d && !t.parent_id).length,
       today: this.open((t) => t.due && t.due <= d).length,
       inbox: this.open((t) => !t.project_id && !t.parent_id).length,
     };
@@ -200,39 +253,42 @@ let mounted = null; // { el, view, param }
 
 export function taskNav() {
   const c = tasks.counts();
-  // Projects of the space being shown; Today, Upcoming and Inbox cover every space.
-  const projects = tasks.projectList().filter((p) => !store.space || !p.space_id || p.space_id === store.space);
+  // Collections of the space being shown (the ones inside them follow); the main list and the
+  // Inbox cover every space.
+  const tree = tasks.flatTree((p) => !store.space || !p.space_id || p.space_id === store.space);
   const labels = tasks.labels();
+  const openIn = (id) => tasks.open((t) => t.project_id === id).length;
   return `<section class="de-sec"><h2 class="de-sec-title">Tasks <button type="button" class="icon-btn tiny" data-act="quickadd" aria-label="Add a task" title="Add a task (Alt+T)">${ICONS.plus}</button></h2>
     <ul class="de-side-links de-task-nav">
-      <li><a href="#/tasks/today" data-nav="tasks/today"><span class="tk-nav-icon tk-today">${new Date().getDate()}</span><span>Today</span>${c.today ? `<small>${c.today}</small>` : ''}</a></li>
-      <li><a href="#/tasks/upcoming" data-nav="tasks/upcoming">${ICONS.calendar}<span>Upcoming</span></a></li>
+      <li><a href="#/tasks" data-nav="tasks"><span class="tk-nav-icon tk-today">${new Date().getDate()}</span><span>My tasks</span>${c.main ? `<small>${c.main}</small>` : ''}</a></li>
       <li><a href="#/tasks/inbox" data-nav="tasks/inbox"><span class="tk-nav-icon">📥</span><span>Inbox</span>${c.inbox ? `<small>${c.inbox}</small>` : ''}</a></li>
-      ${projects.map((p) => `<li><a href="#/tasks/p/${esc(p.id)}" data-nav="tasks/p/${esc(p.id)}"><span class="tk-dot" data-c="${esc(p.color || 'gray')}"></span><span>${esc(p.name)}</span>${(() => { const n = tasks.open((t) => t.project_id === p.id).length; return n ? `<small>${n}</small>` : ''; })()}</a></li>`).join('')}
-      <li><a href="#/tasks/new-project" data-act="newproject" class="muted">${ICONS.plus}<span>New project</span></a></li>
+      ${tree.map(({ p, depth }) => `<li class="tk-col" style="--depth:${depth + 1}"><a href="#/tasks/p/${esc(p.id)}" data-nav="tasks/p/${esc(p.id)}"><span class="tk-dot" data-c="${esc(p.color || 'gray')}"></span><span>${esc(p.name)}</span>${openIn(p.id) ? `<small>${openIn(p.id)}</small>` : ''}</a></li>`).join('')}
+      <li class="tk-col" style="--depth:1"><a href="#/tasks/new-project" data-act="newproject" class="muted">${ICONS.plus}<span>New collection</span></a></li>
       ${labels.length ? labels.map(([l, n]) => `<li><a href="#/tasks/l/${encodeURIComponent(l)}" data-nav="tasks/l/${esc(encodeURIComponent(l))}" class="tk-label-nav"><span class="tk-nav-icon">@</span><span>${esc(l)}</span><small>${n}</small></a></li>`).join('') : ''}
     </ul></section>`;
 }
 
-export async function newProject() {
-  const name = await promptDialog('New project', { label: 'Name', ok: 'Make project' });
+export async function newProject(parentId = null) {
+  const parent = parentId && tasks.projects.get(parentId);
+  const name = await promptDialog(parent ? `New collection inside ${parent.name}` : 'New collection', { label: 'Name', ok: 'Make collection' });
   if (!name || !name.trim()) return null;
-  const p = tasks.addProject(name.trim());
+  const p = tasks.addProject(name.trim(), parentId);
   location.hash = `#/tasks/p/${p.id}`;
   return p;
 }
 
 function titleFor(view, param) {
-  if (view === 'today') return { title: 'Today', icon: '📅' };
-  if (view === 'upcoming') return { title: 'Upcoming', icon: '🗓️' };
+  if (view === 'main') return { title: 'My tasks', icon: '✅' };
   if (view === 'inbox') return { title: 'Inbox', icon: '📥' };
-  if (view === 'p') { const p = tasks.projects.get(param); return { title: p ? p.name : 'Project', icon: '', project: p }; }
+  if (view === 'p') { const p = tasks.projects.get(param); return { title: p ? p.name : 'Collection', icon: '', project: p }; }
   if (view === 'l') return { title: `@${param}`, icon: '🏷️' };
   return { title: 'Tasks', icon: '' };
 }
 
 // Shows a task view in `el`. Returns a function that closes it.
 export function mountTasks(el, view, param) {
+  // Today and Upcoming are one list now (old links still work).
+  if (!view || view === 'today' || view === 'upcoming') view = 'main';
   mounted = { el, view, param, showDone: false };
   tasks.addEventListener('change', rerender);
   render();
@@ -254,50 +310,61 @@ function render() {
   const d = today();
   const sections = [];
   const showDone = mounted.showDone;
-  if (view === 'today') {
-    const overdue = tasks.open((t) => t.due && t.due < d && !t.parent_id).sort(byDue);
-    const now = tasks.open((t) => t.due === d && !t.parent_id).sort(byDue);
-    if (overdue.length) sections.push({ title: 'Overdue', tasks: overdue, action: '<button type="button" class="btn ghost small" data-act="reschedule">Move to today</button>', overdue: true });
-    sections.push({ title: overdue.length ? `Today · ${dueLabel(d, d) && parseDay(d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}` : '', tasks: now, add: { due: d } });
-  } else if (view === 'upcoming') {
+  if (view === 'main') {
+    // One list: overdue, today, then the days coming up that have something, then later.
     const overdue = tasks.open((t) => t.due && t.due < d && !t.parent_id).sort(byDue);
     if (overdue.length) sections.push({ title: 'Overdue', tasks: overdue, action: '<button type="button" class="btn ghost small" data-act="reschedule">Move to today</button>', overdue: true });
-    for (let i = 0; i < 14; i++) {
+    const dayLabel = (day) => parseDay(day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+    sections.push({ title: `Today · ${dayLabel(d)}`, tasks: tasks.open((t) => t.due === d && !t.parent_id).sort(byDue), add: { due: d }, addDay: true });
+    for (let i = 1; i < 14; i++) {
       const day = addDays(d, i);
       const list = tasks.open((t) => t.due === day && !t.parent_id).sort(byDue);
-      const label = parseDay(day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
-      sections.push({ title: i < 2 ? `${dueLabel(day, d)} · ${label}` : label, tasks: list, add: { due: day }, compact: !list.length });
+      if (list.length || i === 1) sections.push({ title: i === 1 ? `Tomorrow · ${dayLabel(day)}` : dayLabel(day), tasks: list, add: { due: day }, addDay: true, compact: !list.length });
     }
     const later = tasks.open((t) => t.due && t.due >= addDays(d, 14) && !t.parent_id).sort(byDue);
     if (later.length) sections.push({ title: 'Later', tasks: later });
-  } else if (view === 'inbox') {
-    sections.push({ title: '', tasks: tasks.list((t) => !t.project_id && !t.parent_id && (showDone || !t.done_at)).sort(byPos), add: {}, tree: true });
-  } else if (view === 'p') {
-    sections.push({ title: '', tasks: tasks.list((t) => t.project_id === param && !t.parent_id && (showDone || !t.done_at)).sort(byPos), add: { project_id: param }, tree: true });
+  } else if (view === 'inbox' || view === 'p') {
+    const here = view === 'p' ? param : null;
+    sections.push({ title: '', tasks: tasks.list((t) => (t.project_id || null) === here && !t.parent_id && (showDone || !t.done_at)).sort(byPos), add: here ? { project_id: here } : {}, tree: true });
+    // Tasks of the collections inside this one: hidden unless turned on (remembered per collection).
+    if (nestedShown(here)) {
+      const inside = here ? tasks.below(here).slice(1).map((id) => tasks.projects.get(id)).filter((p) => p && !p.archived)
+        : tasks.flatTree((p) => !store.space || !p.space_id || p.space_id === store.space).map((x) => x.p);
+      for (const c of inside) {
+        const list = tasks.list((t) => t.project_id === c.id && !t.parent_id && (showDone || !t.done_at)).sort(byPos);
+        if (list.length) sections.push({ title: tasks.pathLabel(c.id, here), link: c.id, tasks: list, tree: true, nested: true });
+      }
+    }
   } else if (view === 'l') {
     sections.push({ title: '', tasks: tasks.open((t) => (t.labels || []).includes(param)).sort(byDue), add: { labels: [param] } });
   }
   const total = sections.reduce((n, s) => n + s.tasks.length, 0);
+  const hasInside = view === 'inbox' ? tasks.projectList().length > 0 : view === 'p' ? tasks.children(param).length > 0 : false;
   const defaults = sections.find((s) => s.add)?.add || {};
   const p = info.project;
   el.innerHTML = `<div class="de-panel tk-panel">
       <header class="tk-head"><h1>${info.icon ? `<span>${info.icon}</span> ` : p ? `<span class="tk-dot big" data-c="${esc(p.color || 'gray')}"></span> ` : ''}${esc(info.title)}</h1>
         <div class="tk-head-tools">
+          ${hasInside ? `<button type="button" class="btn ghost small" data-act="nested" aria-pressed="${nestedShown(view === 'p' ? param : null)}" title="Show the tasks of the collections inside this one">${nestedShown(view === 'p' ? param : null) ? 'Hide sub-collection tasks' : 'Show sub-collection tasks'}</button>` : ''}
           ${view === 'inbox' || view === 'p' ? `<button type="button" class="btn ghost small" data-act="showdone">${showDone ? 'Hide done' : 'Show done'}</button>` : ''}
           ${p ? `<button type="button" class="icon-btn small" data-act="projectmenu" aria-label="Project options">${ICONS.dots}</button>` : ''}
         </div></header>
       ${quickAddHtml(defaults)}
       ${sections.map((s, i) => `<section class="tk-sec${s.compact ? ' compact' : ''}" data-sec="${i}">
-        ${s.title ? `<h2 class="tk-sec-title${s.overdue ? ' overdue' : ''}"><span>${esc(s.title)}</span>${s.action || ''}</h2>` : ''}
-        <ul class="tk-list">${s.tasks.map((t) => rowHtml(t, { view, tree: s.tree })).join('')}</ul>
-        ${s.add && view === 'upcoming' ? `<button type="button" class="tk-addday" data-act="addday" data-due="${esc(s.add.due)}">${ICONS.plus} Add task</button>` : ''}
+        ${s.title ? `<h2 class="tk-sec-title${s.overdue ? ' overdue' : ''}">${s.link ? `<a href="#/tasks/p/${esc(s.link)}"><span class="tk-dot" data-c="${esc(tasks.projects.get(s.link)?.color || 'gray')}"></span> ${esc(s.title)}</a>` : `<span>${esc(s.title)}</span>`}${s.action || ''}</h2>` : ''}
+        <ul class="tk-list">${s.tasks.map((t) => rowHtml(t, { view: s.nested ? 'p' : view, tree: s.tree })).join('')}</ul>
+        ${s.addDay ? `<button type="button" class="tk-addday" data-act="addday" data-due="${esc(s.add.due)}">${ICONS.plus} Add task</button>` : ''}
       </section>`).join('')}
-      ${!total && view !== 'upcoming' ? `<div class="tk-empty muted">${view === 'today' ? '🎉 Nothing due today.' : 'No tasks here yet. Type one above: try <i>Call the bank tomorrow 10am p1</i>.'}</div>` : ''}
+      ${!total && view !== 'main' ? `<div class="tk-empty muted">${view === 'main' ? '🎉 Nothing due today.' : 'No tasks here yet. Type one above: try <i>Call the bank tomorrow 10am p1</i>.'}</div>` : ''}
     </div>`;
   mounted.sections = sections;
   mounted.dirty = false;
   wire(el);
 }
+
+// Whether a collection's view (or the Inbox's, null) shows the tasks of the collections inside it.
+function nestedShown(id) { try { return localStorage.getItem(`dogear:tk-nested:${id || 'inbox'}`) === '1'; } catch { return false; } }
+function setNestedShown(id, on) { try { localStorage.setItem(`dogear:tk-nested:${id || 'inbox'}`, on ? '1' : '0'); } catch { /* private mode */ } }
 
 function quickAddHtml(defaults) {
   return `<form class="tk-quick" autocomplete="off" data-defaults="${esc(JSON.stringify(defaults))}">
@@ -347,8 +414,8 @@ function rowHtml(t, { view, tree, depth = 0 } = {}) {
   if (kids.length) meta.push(`<span>☑ ${kids.length - openKids.length}/${kids.length}</span>`);
   if (t.notes) meta.push('<span title="Has notes">📝</span>');
   for (const l of t.labels || []) meta.push(`<span class="tk-lab">@${esc(l)}</span>`);
-  if (proj && view !== 'p') meta.push(`<span class="tk-proj"><span class="tk-dot" data-c="${esc(proj.color || 'gray')}"></span>${esc(proj.name)}</span>`);
-  else if (!t.project_id && (view === 'today' || view === 'upcoming' || view === 'l')) meta.push('<span class="tk-proj">📥 Inbox</span>');
+  if (proj && view !== 'p') meta.push(`<span class="tk-proj" title="${esc(`Inbox › ${tasks.pathLabel(proj.id)}`)}"><span class="tk-dot" data-c="${esc(proj.color || 'gray')}"></span>${esc(tasks.pathLabel(proj.id))}</span>`);
+  else if (!t.project_id && (view === 'main' || view === 'l')) meta.push('<span class="tk-proj">📥 Inbox</span>');
   const row = `<li class="tk-item${t.done_at ? ' done' : ''}" data-id="${esc(t.id)}" style="--depth:${depth}">
     <button type="button" class="tk-check p${t.priority}" data-act="check" aria-label="${t.done_at ? 'Mark not done' : 'Complete'}" aria-pressed="${!!t.done_at}">${ICONS.check}</button>
     <div class="tk-body" data-act="open" tabindex="0" role="button">
@@ -402,6 +469,7 @@ function wire(el) {
     if (act === 'open' && id) openTask(id);
     if (act === 'more' && id) taskMenu(btn, id);
     if (act === 'showdone') { mounted.showDone = !mounted.showDone; render(); }
+    if (act === 'nested') { const id = mounted.view === 'p' ? mounted.param : null; setNestedShown(id, !nestedShown(id)); render(); }
     if (act === 'reschedule') {
       const d = today();
       for (const t of tasks.open((x) => x.due && x.due < d)) tasks.update(t.id, { due: d });
@@ -433,13 +501,19 @@ function taskMenu(anchor, id) {
     { label: 'No date', icon: '⊘', onClick: () => tasks.update(id, { due: null, time: null, repeat: null }) },
     '-',
     { label: 'Priority', icon: '🚩', submenu: () => [1, 2, 3, 4].map((n) => ({ label: PRIORITY[n], checked: t.priority === n, onClick: () => tasks.update(id, { priority: n }) })) },
-    { label: 'Move to', icon: '#', submenu: () => [{ label: 'Inbox', checked: !t.project_id, onClick: () => tasks.update(id, { project_id: null }) },
-      ...tasks.projectList().map((p) => ({ label: p.name, checked: t.project_id === p.id, onClick: () => tasks.update(id, { project_id: p.id }) }))] },
+    { label: 'Move to', icon: '#', submenu: () => [{ label: 'Inbox', checked: !t.project_id, onClick: () => moveTask(id, null) },
+      ...tasks.flatTree().map(({ p, depth }) => ({ label: `${'\u2003'.repeat(depth)}${p.name}`, checked: t.project_id === p.id, onClick: () => moveTask(id, p.id) }))] },
     { label: 'Add subtask', icon: ICONS.plus, onClick: () => openTask(id, { focusSub: true }) },
     { label: 'Duplicate', icon: ICONS.copy, onClick: () => tasks.add({ ...t, id: undefined, done_at: null, pos: undefined, created_at: Date.now() }) },
     '-',
     { label: 'Delete', icon: ICONS.trash, danger: true, onClick: () => deleteWithUndo(id) },
   ]);
+}
+
+// A task and its subtasks go to another collection together.
+function moveTask(id, projectId) {
+  tasks.update(id, { project_id: projectId });
+  for (const k of tasks.subtasks(id, true)) tasks.update(k.id, { project_id: projectId });
 }
 
 function deleteWithUndo(id) {
@@ -452,13 +526,19 @@ function projectMenu(anchor, id) {
   const p = tasks.projects.get(id);
   if (!p) return;
   menu(anchor, [
-    { label: 'Rename…', icon: '✏️', onClick: async () => { const name = await promptDialog('Rename project', { value: p.name }); if (name && name.trim()) tasks.putProject({ ...p, name: name.trim() }); } },
+    { label: 'New collection inside…', icon: ICONS.plus, onClick: () => newProject(id) },
+    { label: 'Move into', icon: '↳', submenu: () => [{ label: '📥 Inbox (top level)', checked: !p.parent_id, onClick: () => tasks.moveProject(id, null) },
+      ...tasks.flatTree().filter(({ p: c }) => !tasks.pathOf(c.id).includes(id)).map(({ p: c, depth }) => ({ label: `${'\u2003'.repeat(depth)}${c.name}`, checked: p.parent_id === c.id, onClick: () => tasks.moveProject(id, c.id) }))] },
+    { label: 'Rename…', icon: '✏️', onClick: async () => { const name = await promptDialog('Rename collection', { value: p.name }); if (name && name.trim()) tasks.putProject({ ...p, name: name.trim() }); } },
     { label: 'Colour', icon: '🎨', submenu: () => COLORS.map((c) => ({ label: c[0].toUpperCase() + c.slice(1), icon: `<span class="tk-dot" data-c="${c}"></span>`, checked: p.color === c, onClick: () => tasks.putProject({ ...p, color: c }) })) },
     { label: p.archived ? 'Unarchive' : 'Archive', icon: '🗄️', onClick: () => { tasks.putProject({ ...p, archived: p.archived ? 0 : 1 }); if (!p.archived) location.hash = '#/tasks/inbox'; } },
     '-',
-    { label: 'Delete project…', icon: ICONS.trash, danger: true, onClick: async () => {
-      const n = tasks.list((t) => t.project_id === id).length;
-      if (!(await confirmDialog(`Delete "${p.name}"?`, n ? `Its ${n} task(s) are deleted too. This can't be undone.` : 'This can\'t be undone.', { ok: 'Delete', danger: true }))) return;
+    { label: 'Delete collection…', icon: ICONS.trash, danger: true, onClick: async () => {
+      const below = new Set(tasks.below(id));
+      const n = tasks.list((t) => below.has(t.project_id)).length;
+      const inside = below.size - 1;
+      const what = [inside && `${inside} collection(s) inside it`, n && `${n} task(s)`].filter(Boolean).join(' and ');
+      if (!(await confirmDialog(`Delete "${p.name}"?`, what ? `Its ${what} are deleted too. This can't be undone.` : 'This can\'t be undone.', { ok: 'Delete', danger: true }))) return;
       tasks.removeProject(id);
       location.hash = '#/tasks/inbox';
     } },
@@ -492,7 +572,7 @@ export function openTask(id, { focusSub = false } = {}) {
       <label>Time<input type="time" class="tk-d-time"></label>
       <label>Repeat<select class="tk-d-repeat"><option value="">Doesn't repeat</option>${REPEATS.map((r) => `<option value="${r}">${repeatLabel(r)}</option>`).join('')}</select></label>
       <label>Priority<select class="tk-d-priority">${[1, 2, 3, 4].map((n) => `<option value="${n}">${PRIORITY[n]}</option>`).join('')}</select></label>
-      <label>Project<select class="tk-d-project"><option value="">📥 Inbox</option>${tasks.projectList().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
+      <label>Collection<select class="tk-d-project"><option value="">📥 Inbox</option>${tasks.flatTree().map(({ p, depth }) => `<option value="${esc(p.id)}">${'\u00a0\u00a0\u00a0'.repeat(depth)}${esc(p.name)}</option>`).join('')}</select></label>
       <label>Labels<input class="tk-d-labels" placeholder="shops, work"></label>
     </div>
     <h3 class="tk-d-h">Subtasks</h3>
@@ -595,7 +675,7 @@ export function quickAddDialog(defaults = {}) {
     const t = quickAdd(input.value, defaults);
     if (!t) return;
     el.close();
-    toast(`Added to ${t.project_id ? tasks.projects.get(t.project_id)?.name || 'a project' : 'Inbox'}${t.due ? `, ${dueLabel(t.due)}` : ''}`, { action: 'Open', onAction: () => openTask(t.id) });
+    toast(`Added to ${t.project_id ? tasks.pathLabel(t.project_id) || 'a collection' : 'Inbox'}${t.due ? `, ${dueLabel(t.due)}` : ''}`, { action: 'Open', onAction: () => openTask(t.id) });
   });
   el.addEventListener('click', (e) => { if (e.target === el) el.close(); });
   el.addEventListener('close', () => el.remove());

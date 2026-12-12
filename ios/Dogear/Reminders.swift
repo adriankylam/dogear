@@ -95,7 +95,7 @@ enum Reminders {
             content.body = t.time.map { "Due \($0)" } ?? "Due today"
             content.sound = .default
             content.threadIdentifier = "tasks"
-            content.userInfo = ["route": "#/tasks/today", "task": t.id]
+            content.userInfo = ["route": "#/tasks", "task": t.id]
             let when = Date(timeIntervalSince1970: (t.remind_at ?? 0) / 1000)
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: when)
             let req = UNNotificationRequest(identifier: "task-\(t.id)", content: content,
@@ -130,7 +130,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var open: (@MainActor (String) -> Void)?
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let route = response.notification.request.content.userInfo["route"] as? String ?? "#/tasks/today"
+        let route = response.notification.request.content.userInfo["route"] as? String ?? "#/tasks"
         await MainActor.run { open?(route) }
     }
 

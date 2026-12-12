@@ -71,7 +71,7 @@ final class Session: ObservableObject {
     @Published private(set) var link: PairLink?
     /// Set when the server says this device was removed, so the pairing screen can say why.
     @Published var notice: String?
-    /// A page id or a route ("#/tasks/today") to open in the editor (from a reminder or a link).
+    /// A page id or a route ("#/tasks") to open in the editor (from a reminder or a link).
     @Published var openRoute: String?
 
     init() {

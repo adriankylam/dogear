@@ -62,3 +62,46 @@ test('task checks', async () => {
     assert.equal(r.status, 200, rep);
   }
 });
+
+test('collections inside collections: paths, moves, loops and deletes', async () => {
+  const env = freshEnv();
+  const api = client(env);
+  // A child sent before its parent in the same batch still works.
+  let r = await api('POST', '/api/v1/tasks/batch', {
+    projects: [
+      { id: 'colB00001', name: 'Client A', parent_id: 'colA00001', pos: 'V' },
+      { id: 'colA00001', name: 'Work', pos: 'V' },
+      { id: 'colC00001', name: 'Home', pos: 'W' },
+    ],
+    tasks: [task('task00001', { project_id: 'colB00001' }), task('task00002', { project_id: 'colA00001' }), task('task00003')],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', '/api/v1/tasks');
+  const path = (id) => r.data.tasks.find((t) => t.id === id).path;
+  assert.deepEqual(path('task00001'), ['colA00001', 'colB00001']); // the link is saved with the task
+  assert.deepEqual(path('task00002'), ['colA00001']);
+  assert.deepEqual(path('task00003'), []); // the Inbox
+  assert.equal(r.data.projects.find((p) => p.id === 'colB00001').parent_id, 'colA00001');
+
+  // Moving Work inside Home updates the paths of every task below it.
+  const since = r.data.now;
+  await new Promise((res) => setTimeout(res, 5));
+  r = await api('POST', '/api/v1/tasks/batch', { projects: [{ id: 'colA00001', name: 'Work', parent_id: 'colC00001', pos: 'V' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', `/api/v1/tasks?since=${since}`);
+  assert.deepEqual(path('task00001'), ['colC00001', 'colA00001', 'colB00001']);
+  assert.deepEqual(path('task00002'), ['colC00001', 'colA00001']);
+
+  // No loops: Home can't go inside Client A (which is inside Home).
+  r = await api('POST', '/api/v1/tasks/batch', { projects: [{ id: 'colC00001', name: 'Home', parent_id: 'colB00001', pos: 'W' }] });
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/v1/tasks/batch', { projects: [{ id: 'colD00001', name: 'Lost', parent_id: 'nothere01', pos: 'X' }] });
+  assert.equal(r.status, 400);
+
+  // Deleting Home deletes the collections inside it and their tasks; the Inbox task stays.
+  r = await api('POST', '/api/v1/tasks/batch', { deleteProjects: ['colC00001'] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', '/api/v1/tasks');
+  assert.deepEqual(r.data.tasks.map((t) => t.id), ['task00003']);
+  assert.equal(r.data.projects.length, 0);
+});

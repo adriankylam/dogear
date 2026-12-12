@@ -15,12 +15,75 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const REPEAT = /^every (\d{1,3} )?(day|week|month|year)s?$|^every weekday$|^every ((mon|tue|wed|thu|fri|sat|sun),?)+$/;
 const COLORS = new Set(['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
 
-const TASK_COLS = 'id, space_id, assignee, project_id, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, remind_at, created_at, updated_at';
+const TASK_COLS = 'id, space_id, assignee, project_id, path, parent_id, title, notes, due, time, repeat, priority, labels, pos, done_at, page_id, remind_at, created_at, updated_at';
 
 function taskOut(r) {
   let labels = [];
+  let path = [];
   try { labels = JSON.parse(r.labels || '[]'); } catch { /* keep empty */ }
-  return { ...r, labels };
+  try { path = JSON.parse(r.path || '[]'); } catch { /* keep empty */ }
+  return { ...r, labels, path: Array.isArray(path) ? path : [] };
+}
+
+// ----- Collections inside collections -----
+// A project row is a "collection"; parent_id puts it inside another (none = top level, under the
+// Inbox). Every task keeps `path`: its collection and the ones above it, top first.
+export const MAX_DEPTH = 8;
+
+// The given collections and everything above them: Map id -> { id, parent_id, space_id }.
+export async function collectionsAbove(db, ids) {
+  const map = new Map();
+  const list = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < list.length; i += 80) {
+    const part = list.slice(i, i + 80);
+    const { results } = await db.prepare(`WITH RECURSIVE up(id, parent_id, space_id, n) AS (
+        SELECT id, parent_id, space_id, 0 FROM projects WHERE id IN (${part.map(() => '?').join(',')})
+        UNION SELECT p.id, p.parent_id, p.space_id, up.n + 1 FROM projects p JOIN up ON p.id = up.parent_id WHERE up.n < ${MAX_DEPTH + 2})
+      SELECT DISTINCT id, parent_id, space_id FROM up`).bind(...part).all();
+    for (const r of results) map.set(r.id, r);
+  }
+  return map;
+}
+
+// The collection and everything inside it (ids), as saved now.
+export async function collectionsBelow(db, id) {
+  const { results } = await db.prepare(`WITH RECURSIVE down(id, n) AS (SELECT ?, 0
+      UNION SELECT p.id, down.n + 1 FROM projects p JOIN down ON p.parent_id = down.id WHERE down.n < ${MAX_DEPTH + 2})
+    SELECT DISTINCT id FROM down LIMIT ${TASK_LIMITS.projects}`).bind(id).all();
+  return results.map((r) => r.id);
+}
+
+// [top, ..., id] from a map of id -> { parent_id }. Stops at a loop or a missing collection.
+export function pathOf(map, id) {
+  const out = [];
+  let cur = id;
+  while (cur && out.length <= MAX_DEPTH + 1 && !out.includes(cur)) {
+    out.unshift(cur);
+    const c = map.get(cur);
+    cur = c ? c.parent_id : null;
+  }
+  return out;
+}
+
+// After collections moved (into another collection, or to another space): the collections inside
+// them follow to the same space, and every task below them gets its new path.
+export async function refreshBelow(db, ids, now) {
+  const stmts = [];
+  for (const id of new Set(ids)) {
+    const below = await collectionsBelow(db, id);
+    const map = await collectionsAbove(db, below);
+    const top = map.get(id);
+    if (!top) continue;
+    for (const c of below) {
+      if (c !== id && map.get(c) && map.get(c).space_id !== top.space_id) {
+        // The space trigger takes the collection's tasks along too.
+        stmts.push(db.prepare('UPDATE projects SET space_id = ?, updated_at = ? WHERE id = ?').bind(top.space_id, now, c));
+      }
+      stmts.push(db.prepare('UPDATE tasks SET path = ?, updated_at = ? WHERE project_id = ? AND (path IS NULL OR path <> ?)')
+        .bind(JSON.stringify(pathOf(map, c)), now, c, JSON.stringify(pathOf(map, c))));
+    }
+  }
+  for (let i = 0; i < stmts.length; i += 100) await db.batch(stmts.slice(i, i + 100));
 }
 
 export function cleanTask(t, now) {
@@ -46,6 +109,7 @@ export function cleanTask(t, now) {
       due: t.due || null, time: t.time || null, repeat: t.repeat || null, priority,
       labels: JSON.stringify(labels), pos: String(t.pos), done_at: t.done_at ? Math.min(Number(t.done_at) || now, now) : null,
       page_id: t.page_id || null,
+      path: t.project_id ? JSON.stringify([String(t.project_id)]) : null, // filled in properly by the route
       // When to send a reminder (ms). Only for open tasks, and not years away.
       remind_at: !t.done_at && Number.isFinite(Number(t.remind_at)) && t.remind_at && Math.abs(Number(t.remind_at) - now) < 5 * 365 * 86400e3 ? Math.round(Number(t.remind_at)) : null,
       created_at: Math.min(Number(t.created_at) || now, now), updated_at: now,
@@ -58,10 +122,12 @@ export function cleanProject(p, now) {
   if (!ID.test(String(p.id || ''))) return { err: 'A project id is missing or not valid' };
   if (!POS.test(String(p.pos || ''))) return { err: 'pos must be 1-64 letters or digits' };
   const name = String(p.name ?? '').trim().slice(0, 120);
-  if (!name) return { err: 'A project needs a name' };
+  if (!name) return { err: 'A collection needs a name' };
+  if (p.parent_id != null && !ID.test(String(p.parent_id))) return { err: 'parent_id is not valid' };
+  if (p.parent_id === p.id) return { err: 'A collection cannot be inside itself' };
   return {
     row: {
-      id: p.id, name, color: COLORS.has(p.color) ? p.color : null, icon: p.icon ? String(p.icon).slice(0, 16) : null,
+      id: p.id, name, parent_id: p.parent_id || null, color: COLORS.has(p.color) ? p.color : null, icon: p.icon ? String(p.icon).slice(0, 16) : null,
       pos: String(p.pos), archived: p.archived ? 1 : 0,
       created_at: Math.min(Number(p.created_at) || now, now), updated_at: now,
     },
@@ -112,12 +178,10 @@ export const taskRoutes = {
     // Every task and project touched must be in a space this person can edit: the ones saved
     // already (by their current space), and new ones (by their project, or their own private space).
     const spaceOfProject = new Map();
-    const projectIds = [...new Set([...projects.map((p) => String(p.id)), ...tasks.map((x) => x && x.project_id).filter(Boolean).map(String), ...delProjects])];
-    for (let i = 0; i < projectIds.length; i += 90) {
-      const ids = projectIds.slice(i, i + 90);
-      const { results } = await db.prepare(`SELECT id, space_id FROM projects WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
-      for (const r of results) spaceOfProject.set(r.id, r.space_id);
-    }
+    // Collections touched and everything above them (for spaces, paths and loop checks).
+    const tree = await collectionsAbove(db, [...projects.map((p) => p && String(p.id)), ...projects.map((p) => p && p.parent_id), ...tasks.map((x) => x && x.project_id), ...delProjects].filter(Boolean).map(String));
+    for (const [id, r] of tree) spaceOfProject.set(id, r.space_id);
+    const moved = []; // collections whose place changed: what's inside them follows after the save
     const taskIds = [...new Set([...tasks.map((x) => x && String(x.id)), ...del])].filter(Boolean);
     const spaceOfTask = new Map();
     for (let i = 0; i < taskIds.length; i += 90) {
@@ -127,16 +191,35 @@ export const taskRoutes = {
     }
     const readOnly = () => error(403, 'read_only', 'You can view this space but not change it');
     const stmts = [];
+    // Parents first, so a new collection inside another new one finds its parent's space.
+    const cleaned = [];
     for (const p of projects) {
       const { row, err } = cleanProject(p, t);
       if (err) return error(400, 'bad_request', err);
-      const was = spaceOfProject.get(row.id);
-      const want = typeof p.space_id === 'string' && a.role(p.space_id) ? p.space_id : null;
+      cleaned.push({ p, row });
+    }
+    const inBatch = new Map(cleaned.map((c) => [c.row.id, c]));
+    const depthIn = (c, n = 0) => (c.row.parent_id && inBatch.has(c.row.parent_id) && n < 20 ? depthIn(inBatch.get(c.row.parent_id), n + 1) + 1 : 0);
+    cleaned.sort((x, y) => depthIn(x) - depthIn(y));
+    for (const { p, row } of cleaned) {
+      const saved = tree.get(row.id);
+      const was = saved && saved.space_id;
       if (was && !a.can(was, 'editor')) return readOnly();
+      let want = typeof p.space_id === 'string' && a.role(p.space_id) ? p.space_id : null;
+      if (row.parent_id) {
+        const parent = tree.get(row.parent_id);
+        if (!parent) return error(400, 'bad_request', 'The collection to put it in was not found');
+        // A collection lives in its parent's space.
+        want = parent.space_id;
+      }
       row.space_id = want || was || a.personal;
       if (!a.can(row.space_id, 'editor')) return readOnly();
+      tree.set(row.id, { id: row.id, parent_id: row.parent_id, space_id: row.space_id });
+      if (row.parent_id && pathOf(tree, row.parent_id).includes(row.id)) return error(400, 'bad_request', 'A collection cannot go inside one of its own collections');
+      if (pathOf(tree, row.id).length > MAX_DEPTH) return error(400, 'bad_request', `Collections can go ${MAX_DEPTH} deep at most`);
       spaceOfProject.set(row.id, row.space_id);
-      // A project moves space only when asked (the trigger takes its tasks along).
+      if (saved && ((saved.parent_id || null) !== row.parent_id || saved.space_id !== row.space_id)) moved.push(row.id);
+      // A collection moves space only when asked or when its parent is elsewhere (the trigger takes its tasks along).
       stmts.push(upsert(db, 'projects', row, want ? [] : ['space_id']));
     }
     const rows = [];
@@ -148,6 +231,7 @@ export const taskRoutes = {
       const target = (row.project_id && spaceOfProject.get(row.project_id)) || was || a.personal;
       if (!a.can(target, 'editor')) return readOnly();
       row.space_id = target;
+      row.path = row.project_id ? JSON.stringify(pathOf(tree, row.project_id)) : null;
       rows.push(row);
       stmts.push(upsert(db, 'tasks', row, row.project_id ? ['space_id'] : []));
       if (x._restored) stmts.push(db.prepare('DELETE FROM gone WHERE id = ?').bind(row.id)); // brought back with Undo
@@ -176,7 +260,15 @@ export const taskRoutes = {
       stmts.push(db.prepare('DELETE FROM tasks WHERE id = ? OR parent_id = ?').bind(id, id));
       stmts.push(db.prepare(GONE).bind(id, t, sp || null));
     }
-    for (const id of delProjects) {
+    // Deleting a collection deletes the collections inside it too.
+    const delAll = [];
+    for (const id of delProjects) for (const c of await collectionsBelow(db, id)) if (!delAll.includes(c)) delAll.push(c);
+    for (const id of delProjects) if (!delAll.includes(id)) delAll.push(id);
+    for (const id of delAll) if (!spaceOfProject.has(id)) {
+      const r = await db.prepare('SELECT space_id FROM projects WHERE id = ?').bind(id).first();
+      if (r) spaceOfProject.set(id, r.space_id);
+    }
+    for (const id of delAll) {
       const sp = spaceOfProject.get(id);
       if (sp && !a.can(sp, 'editor')) return readOnly();
       // Tasks in a deleted project are deleted too (the page asks first).
@@ -187,6 +279,7 @@ export const taskRoutes = {
       stmts.push(db.prepare(GONE).bind(id, t, sp || null));
     }
     if (stmts.length) await db.batch(stmts);
+    if (moved.length) await refreshBelow(db, moved.filter((id) => !delAll.includes(id)), t);
     // Tell the reminder clock (a Durable Object) to look at its next alarm again.
     if (env.REMINDERS && (rows.length || del.length || delProjects.length)) {
       const kick = env.REMINDERS.get(env.REMINDERS.idFromName('main')).fetch('https://reminders/kick', { method: 'POST' }).catch((err) => console.error('reminders', err));

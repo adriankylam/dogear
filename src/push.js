@@ -124,7 +124,7 @@ export const pushRoutes = {
   },
 
   'POST /api/v1/push/test': async (req, env) => {
-    const sent = await sendToAll(env, { title: 'Dogear', body: 'Reminders work on this device.', url: '/#/tasks/today', tag: 'test' });
+    const sent = await sendToAll(env, { title: 'Dogear', body: 'Reminders work on this device.', url: '/#/tasks', tag: 'test' });
     return json(sent);
   },
 };

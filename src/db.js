@@ -160,6 +160,15 @@ export const MIGRATIONS = [
       WHEN new.space_id <> old.space_id BEGIN
       UPDATE tasks SET space_id = new.space_id, updated_at = new.updated_at WHERE project_id = new.id; END`,
   ],
+  // 8: collections inside collections. A project (shown as a "collection") can sit inside another;
+  // top-level ones sit under the Inbox. Each task keeps its place as `path`: the ids of its
+  // collection and every collection above it, top first (JSON), so other apps can read it.
+  [
+    `ALTER TABLE projects ADD COLUMN parent_id TEXT`,
+    `CREATE INDEX IF NOT EXISTS projects_parent ON projects(parent_id) WHERE parent_id IS NOT NULL`,
+    `ALTER TABLE tasks ADD COLUMN path TEXT`,
+    `UPDATE tasks SET path = json_array(project_id) WHERE project_id IS NOT NULL`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once

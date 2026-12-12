@@ -147,7 +147,8 @@ test('Vikunja import (zip and data.json)', async () => {
     { id: 5, title: 'Stuff to Build', parent_project_id: 3, position: 3, tasks: [{ id: 7, title: 'Music box', done: false, position: 1, attachments: [{}] }] },
   ];
   const m = fromVikunja(data, { tz: 'Australia/Melbourne' });
-  assert.deepEqual(m.projects.map((p) => p.name), ['Ideas', 'Ideas › Stuff to Build']);
+  assert.deepEqual(m.projects.map((p) => p.name), ['Ideas', 'Stuff to Build']);
+  assert.deepEqual(m.projects.map((p) => p.parent_id), [null, 'vikunja-p-3']); // kept as a collection inside Ideas
   const bins = m.tasks.find((t) => t.title === 'Bins');
   assert.equal(bins.project_id, null); // Vikunja's Inbox is Dogear's Inbox
   assert.equal(bins.due, '2026-12-13');
@@ -173,6 +174,7 @@ test('Vikunja import (zip and data.json)', async () => {
   assert.equal(r.status, 200, JSON.stringify(r.data));
   r = await api('GET', '/api/v1/tasks');
   assert.equal(r.data.tasks.length, 3);
+  assert.deepEqual(r.data.tasks.find((t) => t.title === 'Music box').path, ['vikunja-p-3', 'vikunja-p-5']);
   assert.equal(r.data.projects.length, 2);
   r = await api('POST', '/api/v1/import/vikunja', new TextEncoder().encode('not json'), { 'content-type': 'application/json' });
   assert.equal(r.status, 400);

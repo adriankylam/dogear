@@ -6,7 +6,7 @@
 // Attachments, assignees and kanban buckets are not brought over (they're counted and reported).
 
 import { json, error } from './lib/http.js';
-import { cleanTask, cleanProject, TASK_LIMITS } from './tasks.js';
+import { cleanTask, cleanProject, pathOf, TASK_LIMITS } from './tasks.js';
 import { HOME_TZ, validTz, localToMs } from './taskapi.js';
 
 const MAX_ZIP = 20 * 1024 * 1024;
@@ -89,13 +89,13 @@ const vkPriority = (p) => ({ 5: 1, 4: 1, 3: 2, 2: 3 })[Number(p)] || 4;
 export function fromVikunja(data, { tz = HOME_TZ, now = Date.now(), includeDone = true } = {}) {
   if (!Array.isArray(data)) throw new Error('data.json is not a Vikunja export (expected a list of projects)');
   const byId = new Map(data.filter((p) => p && p.id != null).map((p) => [p.id, p]));
-  const name = (p, depth = 0) => {
-    const parent = p.parent_project_id && byId.get(p.parent_project_id);
-    const t = String(p.title || 'Untitled').trim();
-    return parent && depth < 5 ? `${name(parent, depth + 1)} › ${t}` : t;
-  };
-  // Vikunja's default project is called Inbox; its tasks go to Dogear's Inbox.
+  // Vikunja's default project is called Inbox; its tasks go to Dogear's Inbox, and the projects
+  // inside it (or at the top) become collections at the top, under Dogear's Inbox.
   const inbox = data.find((p) => !p.parent_project_id && String(p.title).trim().toLowerCase() === 'inbox');
+  const parentOf = (p) => {
+    const parent = p.parent_project_id && byId.get(p.parent_project_id);
+    return parent && parent !== inbox ? `vikunja-p-${parent.id}` : null;
+  };
   const projects = [];
   const tasks = [];
   const skipped = { attachments: 0, assignees: 0, done: 0 };
@@ -104,7 +104,7 @@ export function fromVikunja(data, { tz = HOME_TZ, now = Date.now(), includeDone 
     const pid = p === inbox ? null : `vikunja-p-${p.id}`;
     if (pid) {
       projects.push({
-        id: pid, name: name(p).slice(0, 120), pos: pos('x', i), archived: !!p.is_archived,
+        id: pid, name: String(p.title || 'Untitled').trim().slice(0, 120), parent_id: parentOf(p), pos: pos('x', i), archived: !!p.is_archived,
         created_at: Date.parse(p.created) || now,
       });
     }
@@ -169,9 +169,11 @@ export const vikunjaRoutes = {
       row.created_at = Math.min(x.created_at, t);
       rows.push(['projects', row]);
     }
+    const tree = new Map(mapped.projects.map((x) => [x.id, x]));
     for (const x of mapped.tasks) {
       const { row, err } = cleanTask(x, t);
       if (err) return error(400, 'bad_request', `Task "${x.title}": ${err}`);
+      row.path = row.project_id ? JSON.stringify(pathOf(tree, row.project_id)) : null;
       rows.push(['tasks', row]);
     }
     // Limits: count only what's new (a second import of the same export updates in place).

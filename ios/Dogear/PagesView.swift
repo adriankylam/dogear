@@ -70,9 +70,9 @@ struct PagesView: View {
                     }
                 } else {
                     Section("Tasks") {
-                        NavigationLink(value: "#/tasks/today") { Label("Today", systemImage: "calendar") }
-                        NavigationLink(value: "#/tasks/upcoming") { Label("Upcoming", systemImage: "calendar.badge.clock") }
-                        NavigationLink(value: "#/tasks/inbox") { Label("Inbox", systemImage: "tray") }
+                        // The main list (overdue, today and coming up), then the Inbox with its collections.
+                        NavigationLink(value: "#/tasks") { Label("My tasks", systemImage: "checklist") }
+                        NavigationLink(value: "#/tasks/inbox") { Label("Inbox and collections", systemImage: "tray") }
                     }
                     let favs = visible.filter(\.isFavourite).sorted { $0.displayTitle < $1.displayTitle }
                     if !favs.isEmpty {
@@ -175,7 +175,7 @@ struct PagesView: View {
         case QuickActions.task:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { addingTask = true }
         case QuickActions.today:
-            path = ["#/tasks/today"]
+            path = ["#/tasks"]
         default:
             break
         }

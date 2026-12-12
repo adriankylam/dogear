@@ -7,7 +7,7 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: e.data && e.data.text() }; }
   e.waitUntil(self.registration.showNotification(d.title || 'Dogear', {
-    body: d.body || '', tag: d.tag, renotify: !!d.tag, data: { url: d.url || '/#/tasks/today' },
+    body: d.body || '', tag: d.tag, renotify: !!d.tag, data: { url: d.url || '/#/tasks' },
     icon: '/icons/icon-192.v2.png', badge: '/icons/icon-192.v2.png',
   }));
 });

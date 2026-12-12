@@ -135,7 +135,7 @@ final class PrefsTests: XCTestCase {
 
     func testStartScreens() {
         XCTAssertNil(StartScreen.pages.route)
-        XCTAssertEqual(StartScreen.today.route, "#/tasks/today")
+        XCTAssertEqual(StartScreen.today.route, "#/tasks")
         XCTAssertEqual(StartScreen.inbox.route, "#/tasks/inbox")
         UserDefaults.standard.removeObject(forKey: Prefs.lastPage)
         XCTAssertNil(StartScreen.last.route)

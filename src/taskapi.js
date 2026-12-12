@@ -9,7 +9,7 @@
 
 import { json, error } from './lib/http.js';
 import { parseQuick, nextDue, addDays } from '../public/assets/quickadd.js';
-import { cleanTask, TASK_LIMITS } from './tasks.js';
+import { cleanTask, pathOf, TASK_LIMITS } from './tasks.js';
 import { access, inSpaces } from './roles.js';
 
 // Everything here acts as one person: the owner (Adrian; other Workers, API keys and the
@@ -87,13 +87,15 @@ function out(r, projects, origin) {
     id: r.id, title: r.title, notes: r.notes || '', due: r.due, time: r.time, repeat: r.repeat,
     priority: r.priority, labels: parseLabels(r.labels), done: !!r.done_at,
     project: p ? { id: p.id, name: p.name } : null,
+    // Where it sits: its collection and the ones above it, top first (empty = the Inbox).
+    path: p ? pathOf(projects, p.id).map((id) => ({ id, name: projects.get(id) ? projects.get(id).name : '' })) : [],
     url: origin ? `${origin}/#/tasks/${p ? `p/${p.id}` : 'inbox'}` : null, // the task's list in Dogear
   };
 }
 
 async function projectMap(db, env, ctx = null) {
   const S = inSpaces('space_id', (await access(env, { member: (ctx && ctx.member) || null })).ids);
-  const { results } = await db.prepare(`SELECT id, name, pos, space_id FROM projects WHERE archived = 0 AND ${S.sql} LIMIT ${TASK_LIMITS.projects}`).bind(...S.binds).all();
+  const { results } = await db.prepare(`SELECT id, name, pos, space_id, parent_id FROM projects WHERE archived = 0 AND ${S.sql} LIMIT ${TASK_LIMITS.projects}`).bind(...S.binds).all();
   return new Map(results.map((p) => [p.id, p]));
 }
 
@@ -192,6 +194,7 @@ export async function addTask(env, input, { tz = HOME_TZ, origin = null, now = D
   if (err) return { err: [400, 'bad_request', err] };
   // A task without a project goes in the person's private space (a project's tasks follow it).
   if (!row.project_id) row.space_id = personal;
+  row.path = row.project_id ? JSON.stringify(pathOf(projects, row.project_id)) : null;
   const cols = Object.keys(row);
   stmts.push(db.prepare(`INSERT INTO tasks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((c) => row[c])));
   await db.batch(stmts);
