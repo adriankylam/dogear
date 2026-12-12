@@ -54,8 +54,10 @@ jobs:
 
   # Signs the app and sends it to TestFlight, after every merge to main (or by hand from the
   # Actions tab). Runs only once the four App Store Connect secrets are set (ios/README.md).
-  # Signing is Xcode's automatic, cloud-managed signing with the API key: no certificate or
-  # profile files are kept anywhere. Each upload's build number is this workflow's run number.
+  # The archive is built unsigned; the export step signs it for the App Store with Xcode's
+  # cloud-managed distribution signing through the API key. (Signing the archive itself would
+  # need a development profile, which Apple only makes once an iPhone is registered.) No
+  # certificate or profile files are kept anywhere. The build number is the run number.
   testflight:
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -99,7 +101,7 @@ jobs:
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           xcodebuild archive -project Dogear.xcodeproj -scheme Dogear -configuration Release \
             -destination 'generic/platform=iOS' -archivePath build/Dogear.xcarchive "${AUTH[@]}" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" | tail -40
           cat > build/ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
