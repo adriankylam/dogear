@@ -502,6 +502,7 @@ function render() {
           ${view === 'inbox' || view === 'p' ? `<button type="button" class="btn ghost small" data-act="showdone">${showDone ? 'Hide done' : 'Show done'}</button>` : ''}
           ${view !== 'main' ? `<button type="button" class="btn ghost small" data-act="viewmenu" aria-haspopup="menu">View ▾</button>` : ''}
           ${p ? `<button type="button" class="icon-btn small" data-act="projectmenu" aria-label="Collection options">${ICONS.dots}</button>` : ''}
+          <button type="button" class="icon-btn small tk-phone-more" data-act="phonemenu" aria-label="View options" aria-haspopup="menu"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
           ${info.filter ? `<button type="button" class="btn ghost small" data-act="editfilter" data-filter="${esc(info.filter.id)}">Edit filter</button>` : ''}
         </div></header>
       ${quickAddHtml(defaults)}
@@ -745,12 +746,16 @@ function wire(el) {
     }
     if (act === 'secmenu') sectionMenu(btn, btn.dataset.section);
     if (act === 'viewmenu') viewMenu(btn);
+    if (act === 'phonemenu') phoneMenu(btn, el);
     if (act === 'editfilter') filterDialog(tasks.filters.get(btn.dataset.filter));
     if (act === 'projectmenu') projectMenu(btn, mounted.param);
   };
   el.onpointerdown = (e) => {
     const grip = e.target.closest('[data-grip]');
-    if (grip && e.button === 0) startDrag(e, grip.closest('.tk-item'));
+    if (grip && e.button === 0) { startDrag(e, grip.closest('.tk-item')); return; }
+    // On a touch screen, press and hold a task to pick it up (the handles are hidden there).
+    const li = e.pointerType === 'touch' && !e.target.closest('button') && e.target.closest('.tk-item');
+    if (li && li.querySelector(':scope > [data-grip]')) holdToDrag(e, li);
   };
   el.onkeydown = (e) => {
     if (e.target.matches('.tk-body') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTask(e.target.closest('.tk-item').dataset.id); }
@@ -802,6 +807,43 @@ function viewMenu(anchor) {
     { label: 'Sort by', icon: '↕', submenu: () => Object.entries(SORTS).filter(([k]) => view !== 'l' || k !== 'manual').map(([k, label]) => ({ label, checked: o.sort === k, onClick: () => { setViewOpts(key, { ...o, sort: k }); render(); } })) },
     { label: 'Group by', icon: '▤', submenu: () => Object.entries(GROUPS).filter(([k]) => view !== 'l' || k !== 'section').map(([k, label]) => ({ label: k === 'section' && view === 'l' ? 'None' : label, checked: o.group === k, onClick: () => { setViewOpts(key, { ...o, group: k }); if (k !== 'section') setBoard(here, false); render(); } })) },
   ]);
+}
+
+// On a phone the header buttons fold into one menu, like the view options in phone to-do apps.
+function phoneMenu(anchor, el) {
+  const items = [...el.querySelectorAll('.tk-head-tools > .btn')].map((b) => ({
+    label: b.dataset.act === 'viewmenu' ? 'View, sort and group…' : b.textContent.replace('▾', '').trim(),
+    onClick: () => setTimeout(() => (b.dataset.act === 'viewmenu' ? viewMenu(anchor) : b.click())),
+  }));
+  if (items.length) menu(anchor, items);
+}
+
+function holdToDrag(e, li) {
+  const x0 = e.clientX, y0 = e.clientY;
+  let last = e;
+  const stop = () => {
+    clearTimeout(timer);
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+    removeEventListener('scroll', stop, true);
+  };
+  const move = (ev) => { last = ev; if (Math.abs(ev.clientX - x0) > 8 || Math.abs(ev.clientY - y0) > 8) stop(); };
+  const timer = setTimeout(() => {
+    stop();
+    if (navigator.vibrate) navigator.vibrate(10);
+    // The finger lifting after the drag must not also open the task.
+    const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+    addEventListener('pointerup', () => {
+      addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', swallow, true), 400);
+    }, { once: true });
+    startDrag({ clientX: last.clientX, clientY: last.clientY, preventDefault() {} }, li);
+  }, 420);
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+  addEventListener('scroll', stop, true);
 }
 
 // ----- Drag and drop (mouse, pen and touch): grab a task by its handle and drop it into a
@@ -858,6 +900,12 @@ function startDrag(e, li) {
     // Subtasks go along to the same collection and section.
     if ('project_id' in zone || 'section_id' in zone) for (const k of tasks.subtasks(id, true)) tasks.update(k.id, { project_id: fields.project_id ?? k.project_id, section_id: fields.section_id ?? null });
   };
+  // Touch: keep the page from scrolling (which would cancel the drag) while a task is held.
+  const still = (ev) => ev.preventDefault();
+  document.addEventListener('touchmove', still, { passive: false });
+  const done = () => { document.removeEventListener('touchmove', still); removeEventListener('pointerup', done); removeEventListener('pointercancel', done); };
+  addEventListener('pointerup', done);
+  addEventListener('pointercancel', done);
   addEventListener('pointermove', move);
   addEventListener('pointerup', end);
   addEventListener('pointercancel', end);

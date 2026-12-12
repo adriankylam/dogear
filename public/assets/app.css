@@ -670,3 +670,17 @@ html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-
 .tk-goals .de-check { display: inline-flex; gap: 4px; align-items: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .tk-who { color: var(--mini-muted); }
+
+/* Tasks on a phone: one-line header with the buttons folded into a menu, no drag handles
+   (press and hold a task to move it), and no text selection on a long press. */
+.tk-phone-more { display: none; }
+@media (max-width: 640px) {
+  .tk-head { flex-wrap: nowrap; }
+  .tk-head h1 { font-size: 1.7rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 4px 0 6px; }
+  .tk-head-tools > .btn { display: none; }
+  .tk-phone-more { display: inline-grid; }
+  .tk-head-tools:not(:has(> .btn)) .tk-phone-more { display: none; }
+  .tk-grip { display: none !important; }
+  .tk-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .tk-panel > .tk-sec:first-of-type:not(:has(> h2)) { margin-top: 12px; }
+}
