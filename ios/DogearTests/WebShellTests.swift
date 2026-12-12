@@ -56,8 +56,11 @@ final class WebShellTests: XCTestCase {
             """)
         let queued = try await waitFor(host.webView, "document.querySelector('#status') && /sync|Offline|Not saved/.test(document.querySelector('#status').textContent)")
         XCTAssertTrue(queued, "the change should wait to be sent")
+        // The page list picks up a new title after the editor's short save delay, so wait for it
+        // rather than reading it at once (a slow simulator showed "Untitled" for a moment).
+        let listed = try await waitFor(host.webView, "[...document.querySelectorAll('.de-ti-title')].some(e => e.textContent.includes('Written offline'))", seconds: 10)
         let title = try await js(host.webView, "return [...document.querySelectorAll('.de-ti-title')].map(e => e.textContent).join('|')")
-        XCTAssertTrue((title as? String ?? "").contains("Written offline"), "the new page should be in the page list: \(title ?? "nil")")
+        XCTAssertTrue(listed, "the new page should be in the page list: \(title ?? "nil")")
 
         // The shared stylesheet falls back to the bundled copy.
         let css = try await js(host.webView, "return getComputedStyle(document.documentElement).getPropertyValue('--mini-accent').trim()")
