@@ -85,7 +85,7 @@ struct AddTaskIntent: AppIntent {
     static var description = IntentDescription("Adds a task to Dogear. Words like \"tomorrow 5pm\", \"every week\", \"#Project\", \"@label\" and \"p1\" set its date, repeat, project, label and priority.")
     static var openAppWhenRun = false
 
-    @Parameter(title: "Task", requestValueDialog: "What's the task?", inputOptions: String.IntentInputOptions(capitalizationType: .sentences, multiline: false))
+    @Parameter(title: "Task", inputOptions: String.IntentInputOptions(capitalizationType: .sentences, multiline: false), requestValueDialog: "What's the task?")
     var text: String
 
     static var parameterSummary: some ParameterSummary { Summary("Add \(\.$text) to Dogear") }
