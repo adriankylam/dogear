@@ -105,3 +105,32 @@ test('collections inside collections: paths, moves, loops and deletes', async ()
   assert.deepEqual(r.data.tasks.map((t) => t.id), ['task00003']);
   assert.equal(r.data.projects.length, 0);
 });
+
+test('sections, board view and favourites', async () => {
+  const env = freshEnv();
+  const api = client(env);
+  let r = await api('POST', '/api/v1/tasks/batch', {
+    projects: [{ id: 'colwork001', name: 'Work', pos: 'V', view: 'board', fav: 1 }],
+    sections: [{ id: 'secdoin001', project_id: 'colwork001', name: 'Doing', pos: 'V' }, { id: 'secinbx001', name: 'Someday', pos: 'V' }],
+    tasks: [task('task00001', { project_id: 'colwork001', section_id: 'secdoin001' }), task('task00002', { section_id: 'secinbx001' })],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await api('GET', '/api/v1/tasks');
+  assert.equal(r.data.sections.length, 2);
+  assert.equal(r.data.projects[0].view, 'board');
+  assert.equal(r.data.projects[0].fav, 1);
+  assert.equal(r.data.tasks.find((t) => t.id === 'task00001').section_id, 'secdoin001');
+  // A section for a collection that isn't there is refused.
+  r = await api('POST', '/api/v1/tasks/batch', { sections: [{ id: 'seclost001', project_id: 'nothere01', name: 'X', pos: 'V' }] });
+  assert.equal(r.status, 400);
+  // Deleting a section deletes its tasks; deleting a collection deletes its sections.
+  const since = (await api('GET', '/api/v1/tasks')).data.now;
+  r = await api('POST', '/api/v1/tasks/batch', { deleteSections: ['secinbx001'] });
+  assert.equal(r.status, 200);
+  r = await api('GET', `/api/v1/tasks?since=${since}`);
+  assert.deepEqual(r.data.gone.sort(), ['secinbx001', 'task00002']);
+  r = await api('POST', '/api/v1/tasks/batch', { deleteProjects: ['colwork001'] });
+  r = await api('GET', '/api/v1/tasks');
+  assert.equal(r.data.sections.length, 0);
+  assert.equal(r.data.tasks.length, 0);
+});
