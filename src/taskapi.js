@@ -10,6 +10,14 @@
 import { json, error } from './lib/http.js';
 import { parseQuick, nextDue, addDays } from '../public/assets/quickadd.js';
 import { cleanTask, TASK_LIMITS } from './tasks.js';
+import { access, inSpaces, OWNER_USER } from './roles.js';
+
+// Everything here acts as the owner (Adrian): their private space plus shared spaces, and in
+// shared spaces only tasks for them or for nobody. Other people's private tasks never appear.
+async function mine(env) {
+  const S = inSpaces('space_id', (await access(env, {})).ids);
+  return { sql: `${S.sql} AND (assignee IS NULL OR assignee = '${OWNER_USER}')`, binds: S.binds, ids: S.binds };
+}
 
 export const HOME_TZ = 'Australia/Melbourne';
 const MAX_LIST = 200;
@@ -80,8 +88,9 @@ function out(r, projects, origin) {
   };
 }
 
-async function projectMap(db) {
-  const { results } = await db.prepare(`SELECT id, name, pos FROM projects WHERE archived = 0 LIMIT ${TASK_LIMITS.projects}`).all();
+async function projectMap(db, env) {
+  const S = inSpaces('space_id', (await access(env, {})).ids);
+  const { results } = await db.prepare(`SELECT id, name, pos FROM projects WHERE archived = 0 AND ${S.sql} LIMIT ${TASK_LIMITS.projects}`).bind(...S.binds).all();
   return new Map(results.map((p) => [p.id, p]));
 }
 
@@ -99,7 +108,7 @@ export async function listTasks(env, { view = 'today', tz = HOME_TZ, project = n
   if (!zone) return { err: [400, 'bad_request', 'tz is not a time zone (try Australia/Melbourne)'] };
   const db = env.DB;
   const today = todayIn(zone, now);
-  const projects = await projectMap(db);
+  const projects = await projectMap(db, env);
   let sql;
   let args;
   if (view === 'today') { sql = 'due <= ?'; args = [today]; }
@@ -115,9 +124,10 @@ export async function listTasks(env, { view = 'today', tz = HOME_TZ, project = n
     args.push(p.id);
   }
   const index = view === 'inbox' || view === 'open' ? '' : 'INDEXED BY tasks_open_due';
+  const M = await mine(env);
   const { results } = await db.prepare(`SELECT id, project_id, title, notes, due, time, repeat, priority, labels, done_at
-    FROM tasks ${index} WHERE done_at IS NULL AND ${sql}
-    ORDER BY due IS NULL, due, time IS NULL, time, priority LIMIT ${MAX_LIST}`).bind(...args).all();
+    FROM tasks ${index} WHERE done_at IS NULL AND ${sql} AND ${M.sql}
+    ORDER BY due IS NULL, due, time IS NULL, time, priority LIMIT ${MAX_LIST}`).bind(...args, ...M.binds).all();
   return { today, tz: zone, tasks: results.map((r) => out(r, projects, origin)) };
 }
 
@@ -129,7 +139,7 @@ export async function addTask(env, input, { tz = HOME_TZ, origin = null, now = D
   if (!zone) return { err: [400, 'bad_request', 'tz is not a time zone (try Australia/Melbourne)'] };
   const db = env.DB;
   const today = todayIn(zone, now);
-  const projects = await projectMap(db);
+  const projects = await projectMap(db, env);
   let f;
   if (typeof input.text === 'string' && input.text.trim()) {
     const q = parseQuick(input.text.slice(0, TASK_LIMITS.title), { projects: [...projects.values()], now: today });
@@ -185,7 +195,7 @@ export async function completeTask(env, id, { tz = HOME_TZ, origin = null, now =
   if (!zone) return { err: [400, 'bad_request', 'tz is not a time zone'] };
   const db = env.DB;
   const r = await db.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first();
-  if (!r) return { err: [404, 'not_found', 'No such task'] };
+  if (!r || !(await mine(env)).ids.includes(r.space_id)) return { err: [404, 'not_found', 'No such task'] };
   const today = todayIn(zone, now);
   if (reopen) {
     r.done_at = null;
@@ -200,11 +210,11 @@ export async function completeTask(env, id, { tz = HOME_TZ, origin = null, now =
   await db.prepare('UPDATE tasks SET due = ?, done_at = ?, remind_at = ?, updated_at = ? WHERE id = ?')
     .bind(r.due, r.done_at, r.remind_at, now, id).run();
   await kick(env, ctx);
-  return { task: out(r, await projectMap(db), origin) };
+  return { task: out(r, await projectMap(db, env), origin) };
 }
 
 export async function listProjects(env) {
-  const projects = await projectMap(env.DB);
+  const projects = await projectMap(env.DB, env);
   return { projects: [...projects.values()].sort((a, b) => (a.pos < b.pos ? -1 : 1)).map((p) => ({ id: p.id, name: p.name })) };
 }
 
