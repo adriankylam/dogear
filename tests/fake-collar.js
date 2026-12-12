@@ -26,6 +26,23 @@ export function fakeCollar() {
     },
     async setRole({ userId, scope, role }) { grants.set(`${userId}|${scope}`, role); return { ok: true }; },
     async removeRole({ userId, scope }) { grants.delete(`${userId}|${scope}`); return { ok: true }; },
+    devices: new Map(), // token -> { id, userId, label }
+    async issueDeviceToken({ userId, label }) {
+      const token = 'cl1_' + 'x'.repeat(39) + String(++n).padStart(4, '0');
+      const d = { id: `d_test${n}`, userId, label, createdAt: new Date().toISOString(), usedAt: null };
+      c.devices.set(token, d);
+      return { ok: true, device: { id: d.id, token, label, createdAt: d.createdAt } };
+    },
+    async verifyDeviceToken(token) {
+      const d = c.devices.get(token);
+      const u = d && [...users.values()].find((x) => x.userId === d.userId);
+      return { ok: true, user: u ? { ...u, deviceId: d.id, label: d.label } : null };
+    },
+    async listDevices(userId) { return { ok: true, devices: [...c.devices.values()].filter((d) => d.userId === userId) }; },
+    async revokeDevice({ id, userId }) {
+      for (const [t, d] of c.devices) if (d.id === id && d.userId === userId) c.devices.delete(t);
+      return { ok: true };
+    },
   };
   return c;
 }

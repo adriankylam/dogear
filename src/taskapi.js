@@ -10,13 +10,16 @@
 import { json, error } from './lib/http.js';
 import { parseQuick, nextDue, addDays } from '../public/assets/quickadd.js';
 import { cleanTask, TASK_LIMITS } from './tasks.js';
-import { access, inSpaces, OWNER_USER } from './roles.js';
+import { access, inSpaces } from './roles.js';
 
-// Everything here acts as the owner (Adrian): their private space plus shared spaces, and in
-// shared spaces only tasks for them or for nobody. Other people's private tasks never appear.
-async function mine(env) {
-  const S = inSpaces('space_id', (await access(env, {})).ids);
-  return { sql: `${S.sql} AND (assignee IS NULL OR assignee = '${OWNER_USER}')`, binds: S.binds, ids: S.binds };
+// Everything here acts as one person: the owner (Adrian; other Workers, API keys and the
+// owner's devices) or an invited person (ctx.member, from the web or their phone). They see
+// their private space plus their shared spaces, and in shared spaces only tasks for them or
+// for nobody. Other people's private tasks never appear.
+async function mine(env, ctx) {
+  const a = await access(env, { member: (ctx && ctx.member) || null });
+  const S = inSpaces('space_id', a.ids);
+  return { sql: `${S.sql} AND (assignee IS NULL OR assignee = ?)`, binds: [...S.binds, a.user.id], ids: a.ids, a };
 }
 
 export const HOME_TZ = 'Australia/Melbourne';
@@ -88,9 +91,9 @@ function out(r, projects, origin) {
   };
 }
 
-async function projectMap(db, env) {
-  const S = inSpaces('space_id', (await access(env, {})).ids);
-  const { results } = await db.prepare(`SELECT id, name, pos FROM projects WHERE archived = 0 AND ${S.sql} LIMIT ${TASK_LIMITS.projects}`).bind(...S.binds).all();
+async function projectMap(db, env, ctx = null) {
+  const S = inSpaces('space_id', (await access(env, { member: (ctx && ctx.member) || null })).ids);
+  const { results } = await db.prepare(`SELECT id, name, pos, space_id FROM projects WHERE archived = 0 AND ${S.sql} LIMIT ${TASK_LIMITS.projects}`).bind(...S.binds).all();
   return new Map(results.map((p) => [p.id, p]));
 }
 
@@ -102,13 +105,13 @@ function kick(env, ctx) {
 
 // ----- The operations (shared by the HTTP routes and the service entrypoint) -----
 
-export async function listTasks(env, { view = 'today', tz = HOME_TZ, project = null, origin = null, now = Date.now() } = {}) {
+export async function listTasks(env, { view = 'today', tz = HOME_TZ, project = null, origin = null, now = Date.now(), ctx = null } = {}) {
   if (!VIEWS.has(view)) return { err: [400, 'bad_request', `view must be one of: ${[...VIEWS].join(', ')}`] };
   const zone = validTz(tz);
   if (!zone) return { err: [400, 'bad_request', 'tz is not a time zone (try Australia/Melbourne)'] };
   const db = env.DB;
   const today = todayIn(zone, now);
-  const projects = await projectMap(db, env);
+  const projects = await projectMap(db, env, ctx);
   let sql;
   let args;
   if (view === 'today') { sql = 'due <= ?'; args = [today]; }
@@ -124,7 +127,7 @@ export async function listTasks(env, { view = 'today', tz = HOME_TZ, project = n
     args.push(p.id);
   }
   const index = view === 'inbox' || view === 'open' ? '' : 'INDEXED BY tasks_open_due';
-  const M = await mine(env);
+  const M = await mine(env, ctx);
   const { results } = await db.prepare(`SELECT id, project_id, title, notes, due, time, repeat, priority, labels, done_at
     FROM tasks ${index} WHERE done_at IS NULL AND ${sql} AND ${M.sql}
     ORDER BY due IS NULL, due, time IS NULL, time, priority LIMIT ${MAX_LIST}`).bind(...args, ...M.binds).all();
@@ -139,7 +142,9 @@ export async function addTask(env, input, { tz = HOME_TZ, origin = null, now = D
   if (!zone) return { err: [400, 'bad_request', 'tz is not a time zone (try Australia/Melbourne)'] };
   const db = env.DB;
   const today = todayIn(zone, now);
-  const projects = await projectMap(db, env);
+  const projects = await projectMap(db, env, ctx);
+  const who = await access(env, { member: (ctx && ctx.member) || null });
+  const personal = who.personal;
   let f;
   if (typeof input.text === 'string' && input.text.trim()) {
     const q = parseQuick(input.text.slice(0, TASK_LIMITS.title), { projects: [...projects.values()], now: today });
@@ -164,10 +169,14 @@ export async function addTask(env, input, { tz = HOME_TZ, origin = null, now = D
     const name = f.project.name.trim().slice(0, 120);
     projectId = newId();
     const last = [...projects.values()].map((p) => p.pos).sort().pop() || '';
-    stmts.push(db.prepare('INSERT INTO projects (id, name, pos, archived, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)')
-      .bind(projectId, name, posAfter(last), now, now));
+    stmts.push(db.prepare('INSERT INTO projects (id, name, pos, archived, created_at, updated_at, space_id) VALUES (?, ?, ?, 0, ?, ?, ?)')
+      .bind(projectId, name, posAfter(last), now, now, personal));
     projects.set(projectId, { id: projectId, name });
-  } else if (f.project) projectId = f.project;
+  } else if (f.project) {
+    projectId = f.project;
+    const sp = projects.get(projectId) && projects.get(projectId).space_id;
+    if (sp && !who.can(sp, 'editor')) return { err: [403, 'read_only', 'You can only view that project'] };
+  }
 
   const tot = await db.prepare('SELECT tasks FROM totals WHERE id = 1').first();
   if ((tot ? tot.tasks : 0) >= TASK_LIMITS.tasks) return { err: [507, 'full', `You can keep up to ${TASK_LIMITS.tasks.toLocaleString()} tasks. Delete old done tasks first.`] };
@@ -181,6 +190,8 @@ export async function addTask(env, input, { tz = HOME_TZ, origin = null, now = D
   };
   const { row, err } = cleanTask(raw, now);
   if (err) return { err: [400, 'bad_request', err] };
+  // A task without a project goes in the person's private space (a project's tasks follow it).
+  if (!row.project_id) row.space_id = personal;
   const cols = Object.keys(row);
   stmts.push(db.prepare(`INSERT INTO tasks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((c) => row[c])));
   await db.batch(stmts);
@@ -195,7 +206,8 @@ export async function completeTask(env, id, { tz = HOME_TZ, origin = null, now =
   if (!zone) return { err: [400, 'bad_request', 'tz is not a time zone'] };
   const db = env.DB;
   const r = await db.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first();
-  if (!r || !(await mine(env)).ids.includes(r.space_id)) return { err: [404, 'not_found', 'No such task'] };
+  const M = await mine(env, ctx);
+  if (!r || !M.ids.includes(r.space_id) || (r.assignee && r.assignee !== M.a.user.id) || !M.a.can(r.space_id, 'editor')) return { err: [404, 'not_found', 'No such task'] };
   const today = todayIn(zone, now);
   if (reopen) {
     r.done_at = null;
@@ -210,11 +222,11 @@ export async function completeTask(env, id, { tz = HOME_TZ, origin = null, now =
   await db.prepare('UPDATE tasks SET due = ?, done_at = ?, remind_at = ?, updated_at = ? WHERE id = ?')
     .bind(r.due, r.done_at, r.remind_at, now, id).run();
   await kick(env, ctx);
-  return { task: out(r, await projectMap(db, env), origin) };
+  return { task: out(r, await projectMap(db, env, ctx), origin) };
 }
 
-export async function listProjects(env) {
-  const projects = await projectMap(env.DB, env);
+export async function listProjects(env, ctx = null) {
+  const projects = await projectMap(env.DB, env, ctx);
   return { projects: [...projects.values()].sort((a, b) => (a.pos < b.pos ? -1 : 1)).map((p) => ({ id: p.id, name: p.name })) };
 }
 
@@ -225,7 +237,7 @@ const reply = (res, status = 200) => (res.err ? error(...res.err) : json(res, { 
 export const quickRoutes = {
   'GET /api/v1/quick/tasks': async (req, env, ctx, p, url) => reply(await listTasks(env, {
     view: url.searchParams.get('view') || 'today', tz: url.searchParams.get('tz') || HOME_TZ,
-    project: url.searchParams.get('project'), origin: url.origin,
+    project: url.searchParams.get('project'), origin: url.origin, ctx,
   })),
   'POST /api/v1/quick/tasks': async (req, env, ctx, p, url) => {
     let body;
@@ -234,5 +246,5 @@ export const quickRoutes = {
   },
   'POST /api/v1/quick/tasks/:id/complete': async (req, env, ctx, { id }, url) => reply(await completeTask(env, id, { tz: url.searchParams.get('tz') || HOME_TZ, origin: url.origin, ctx })),
   'POST /api/v1/quick/tasks/:id/reopen': async (req, env, ctx, { id }, url) => reply(await completeTask(env, id, { tz: url.searchParams.get('tz') || HOME_TZ, origin: url.origin, ctx, reopen: true })),
-  'GET /api/v1/quick/projects': async (req, env) => reply(await listProjects(env)),
+  'GET /api/v1/quick/projects': async (req, env, ctx) => reply(await listProjects(env, ctx)),
 };

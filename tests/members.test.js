@@ -55,7 +55,7 @@ test('an invited person sees their own private space and the shared space, nothi
   assert.equal(r.status, 404);
 
   // Owner-only parts of Dogear are closed to members.
-  for (const [m, path] of [['GET', '/api/v1/devices'], ['GET', '/api/v1/keys'], ['GET', '/api/v1/health'], ['POST', '/api/v1/import/vikunja'], ['GET', '/api/v1/quick/tasks']]) {
+  for (const [m, path] of [['GET', '/api/v1/keys'], ['GET', '/api/v1/health'], ['POST', '/api/v1/import/vikunja'], ['POST', '/api/v1/park/yap'], ['GET', '/api/v1/push/key']]) {
     r = await sam(m, path, m === 'POST' ? {} : undefined);
     assert.equal(r.status, 403, path);
     assert.equal(r.data.code, 'owner_only');
@@ -126,4 +126,50 @@ test('the tasks API (Kennel Today, Paws, Siri, API keys) shows only the owner\'s
   assert.equal(done.err[0], 404);
   r = await owner('GET', '/api/v1/quick/tasks?view=today');
   assert.deepEqual(r.data.tasks.map((t) => t.id).sort(), ['taskfam002', 'taskown001']);
+});
+
+test('an invited person links a phone with a Collar device token and sees only their things', async () => {
+  const { env, owner, as } = setup();
+  const { handle } = await import('../src/worker.js');
+  await owner('POST', '/api/v1/pages', { id: 'ownerpage1', title: 'Adrian only' });
+  await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
+  await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'kim@example.com', role: 'viewer' });
+  const kim = as('kim@example.com');
+  let r = await kim('POST', '/api/v1/devices', { name: 'Kim iPhone' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.match(r.data.token, /^cl1_/);
+  assert.match(r.data.pair, /^dogear:\/\/pair\?server=/);
+  const token = r.data.token;
+  r = await kim('GET', '/api/v1/devices');
+  assert.deepEqual(r.data.devices.map((d) => d.name), ['Kim iPhone']);
+  // The owner's device list doesn't show it (theirs are dg1_ tokens kept by Dogear).
+  r = await owner('GET', '/api/v1/devices');
+  assert.deepEqual(r.data.devices, []);
+
+  const phone = async (method, path, body) => {
+    const init = { method, headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined };
+    const res = await handle(new Request('https://dogear.test' + path, init), { ...env, DEV_EMAIL: undefined }, {});
+    return { status: res.status, data: await res.json() };
+  };
+  r = await phone('GET', '/api/app/v1/tree');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.spaces.map((s) => s.kind).sort(), ['personal', 'shared']);
+  assert.equal(r.data.pages.some((p) => p.id === 'ownerpage1'), false);
+  r = await phone('GET', '/api/app/v1/keys');
+  assert.equal(r.status, 404);
+  r = await phone('GET', '/api/app/v1/health');
+  assert.equal(r.status, 403);
+  // Quick tasks act as Kim: the task lands in Kim's private space.
+  r = await phone('POST', '/api/app/v1/quick/tasks', { text: 'Call mum tomorrow' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const row = await env.DB.prepare('SELECT space_id FROM tasks WHERE id = ?').bind(r.data.task.id).first();
+  assert.equal(row.space_id, 'personal-u_test1');
+  r = await owner('GET', '/api/v1/quick/tasks?view=open');
+  assert.equal(r.data.tasks.length, 0);
+  // Removed from Collar = the token stops working.
+  const id = (await kim('GET', '/api/v1/devices')).data.devices[0].id;
+  r = await kim('DELETE', `/api/v1/devices/${id}`);
+  assert.equal(r.status, 200);
+  r = await phone('GET', '/api/app/v1/tree');
+  assert.equal(r.status, 401);
 });

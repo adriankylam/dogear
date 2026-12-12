@@ -2,6 +2,7 @@ import Foundation
 import Security
 
 /// What a link code (QR) holds: dogear://pair?server=https://dogear.example.com&token=dg1_...&name=iPhone
+/// (dg1_ tokens are the owner's; people invited to shared spaces get cl1_ tokens from Collar).
 struct PairLink: Codable, Equatable {
     let server: URL
     let token: String
@@ -15,7 +16,7 @@ struct PairLink: Codable, Equatable {
         let items = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         guard let serverText = items["server"], let server = URL(string: serverText),
               let host = server.host, !host.isEmpty,
-              let token = items["token"], token.range(of: #"^dg1_[A-Za-z0-9]{40}$"#, options: .regularExpression) != nil
+              let token = items["token"], token.range(of: #"^(dg1_[A-Za-z0-9]{40}|cl1_[A-Za-z0-9_-]{43})$"#, options: .regularExpression) != nil
         else { return nil }
         let local = host == "localhost" || host == "127.0.0.1"
         guard server.scheme == "https" || (server.scheme == "http" && local) else { return nil }

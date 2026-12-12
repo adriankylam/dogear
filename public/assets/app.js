@@ -1016,7 +1016,7 @@ function showSettings() {
       <nav class="de-tabs" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" data-pane-btn="general">General</button>
         <button type="button" role="tab" data-pane-btn="transfer">Import and export</button>
-        ${IN_APP || !store.isOwner ? '' : '<button type="button" role="tab" data-pane-btn="connect">Devices and API keys</button>'}
+        ${IN_APP ? '' : `<button type="button" role="tab" data-pane-btn="connect">${store.isOwner ? 'Devices and API keys' : 'Devices'}</button>`}
         ${store.isOwner ? '<button type="button" role="tab" data-pane-btn="storage">Storage</button>' : ''}
       </nav>
 
@@ -1056,7 +1056,7 @@ function showSettings() {
       <section class="de-card" data-devices ${IN_APP ? 'hidden' : ''}><h2>iPhone and iPad</h2><p class="muted small">Link the Dogear app on a phone or tablet. Each device gets its own key, so removing one signs only that device out.</p>
         <ul class="de-devices"></ul>
         <button type="button" class="btn" data-act="link-device">${ICONS.plus} Link a device…</button></section>
-      <section class="de-card" data-keys ${IN_APP ? 'hidden' : ''}><h2>API keys</h2><p class="muted small">For Shortcuts, Zapier, IFTTT, n8n or your own scripts. A key can only add, list and tick off tasks.</p>
+      <section class="de-card" data-keys ${IN_APP || !store.isOwner ? 'hidden' : ''}><h2>API keys</h2><p class="muted small">For Shortcuts, Zapier, IFTTT, n8n or your own scripts. A key can only add, list and tick off tasks.</p>
         <ul class="de-devices de-keys"></ul>
         <button type="button" class="btn" data-act="new-key">${ICONS.plus} Make an API key…</button>
         <details class="small de-api-more"><summary>How to use a key</summary><p class="muted">Address <code>${esc(location.origin)}/api/ext/v1</code>, header <code>Authorization: Bearer dgk_…</code></p><pre class="de-api-help">GET  /tasks?view=today      today and overdue
@@ -1132,7 +1132,7 @@ GET  /projects</pre></details></section>
     catch (err) { toast(`Export failed: ${err.message}`); }
     b.disabled = false;
   });
-  if (!IN_APP && store.isOwner) { loadDevices(); loadKeys(); setupReminders(); }
+  if (!IN_APP) { loadDevices(); if (store.isOwner) { loadKeys(); setupReminders(); } }
   markActive();
 }
 

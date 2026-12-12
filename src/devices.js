@@ -41,14 +41,57 @@ export async function deviceFromRequest(request, env, ctx, now = Date.now()) {
   return row;
 }
 
+// People invited through Collar link their phones with Collar device tokens (cl1_...), which
+// Collar keeps; Collar checks them and says who the person is. The owner keeps dg1_ tokens.
+const COLLAR_TOKEN_RE = /^cl1_[A-Za-z0-9_-]{43}$/;
+
+// -> the Collar user (as whoami gives it, with scopes) for a cl1_ bearer token, or null.
+export async function collarDeviceUser(request, env, collarUser) {
+  const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') || '');
+  if (!m || !COLLAR_TOKEN_RE.test(m[1]) || !env.COLLAR) return null;
+  const r = await env.COLLAR.verifyDeviceToken(m[1]);
+  if (!r || !r.ok || !r.user || !r.user.email) return null;
+  const user = await collarUser(env, r.user.email);
+  return user ? { user, deviceId: r.user.deviceId } : null;
+}
+
+function collarFail(r) {
+  return error(r && r.status >= 400 && r.status < 600 ? r.status : 503, (r && r.code) || 'collar_unavailable', (r && r.error) || 'The shared sign-in did not answer. Try again in a minute.');
+}
+
+const memberDeviceRoutes = {
+  'GET': async (req, env, ctx) => {
+    const r = await env.COLLAR.listDevices(ctx.member.userId);
+    if (!r || !r.ok) return collarFail(r);
+    return json({ devices: r.devices.map((d) => ({ id: d.id, name: d.label || 'Device', created_at: Date.parse(d.createdAt) || null, last_used_at: d.usedAt ? Date.parse(d.usedAt) : null })) });
+  },
+  'POST': async (req, env, ctx) => {
+    let body = {};
+    try { body = await req.json(); } catch { /* empty body is fine */ }
+    const name = String(body.name || 'iPhone').trim().slice(0, 60) || 'iPhone';
+    const r = await env.COLLAR.issueDeviceToken({ userId: ctx.member.userId, label: name });
+    if (!r || !r.ok) return collarFail(r);
+    const server = new URL(req.url).origin;
+    const pair = `dogear://pair?server=${encodeURIComponent(server)}&token=${r.device.token}&name=${encodeURIComponent(name)}`;
+    return json({ device: { id: r.device.id, name, created_at: Date.now(), last_used_at: null }, token: r.device.token, pair }, { status: 201 });
+  },
+  'DELETE': async (req, env, ctx, id) => {
+    const r = await env.COLLAR.revokeDevice({ id, userId: ctx.member.userId });
+    if (!r || !r.ok) return collarFail(r);
+    return json({ ok: true });
+  },
+};
+
 // Routes under /api/v1/devices: only reachable through Access (a device token can't make more).
 export const deviceRoutes = {
-  'GET /api/v1/devices': async (req, env) => {
+  'GET /api/v1/devices': async (req, env, ctx) => {
+    if (ctx && ctx.member) return memberDeviceRoutes.GET(req, env, ctx);
     const { results } = await env.DB.prepare(`SELECT id, name, created_at, last_used_at FROM devices
       ORDER BY created_at DESC LIMIT ${MAX_DEVICES}`).all();
     return json({ devices: results });
   },
-  'POST /api/v1/devices': async (req, env) => {
+  'POST /api/v1/devices': async (req, env, ctx) => {
+    if (ctx && ctx.member) return memberDeviceRoutes.POST(req, env, ctx);
     let body = {};
     try { body = await req.json(); } catch { /* empty body is fine */ }
     const name = String(body.name || 'iPhone').trim().slice(0, 60) || 'iPhone';
@@ -63,6 +106,7 @@ export const deviceRoutes = {
     return json({ device, token, pair }, { status: 201 });
   },
   'DELETE /api/v1/devices/:id': async (req, env, ctx, { id }) => {
+    if (ctx && ctx.member) return memberDeviceRoutes.DELETE(req, env, ctx, id);
     const r = await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(id).run();
     if (!r.meta || !r.meta.changes) return error(404, 'not_found', 'No such device');
     return json({ ok: true });

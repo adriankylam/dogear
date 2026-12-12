@@ -9,12 +9,12 @@ struct PagesView: View {
     @State private var query = ""
     @State private var capturing = false
     @State private var problem: String?
-    @State private var confirmUnlink = false
     @State private var addingTask = false
     @State private var showSettings = false
     @State private var started = false
     @ObservedObject private var actions = QuickActions.shared
-    @AppStorage(Prefs.start) private var start = StartScreen.pages.rawValue
+    @AppStorage(Prefs.start) private var start = StartScreen.standard.rawValue
+    @AppStorage(Prefs.space) private var chosenSpace = ""
 
     struct Node: Identifiable, Hashable {
         let page: PageSummary
@@ -22,10 +22,22 @@ struct PagesView: View {
         var id: String { page.id }
     }
 
+    private var spaces: [SpaceInfo] { stored.spaces ?? [] }
+    /// The space the list shows: the one picked, if this person still has it, else their private one.
+    private var space: String? {
+        if spaces.contains(where: { $0.id == chosenSpace }) { return chosenSpace }
+        return stored.personal ?? spaces.first?.id
+    }
+    private var spaceInfo: SpaceInfo? { spaces.first { $0.id == space } }
+
     private var visible: [PageSummary] {
         let pages = stored.pages
+        let shown = space
+        let personal = stored.personal
         return pages.values.filter { p in
             guard !p.isTrashed, !p.isTemplate else { return false }
+            // Only the space being shown (pages from older servers have no space: private).
+            if let shown, (p.space_id ?? personal ?? shown) != shown { return false }
             // Rows of a database are listed in the database, not in the tree.
             if let parent = p.parent_id, pages[parent]?.kind == "db" { return false }
             return true
@@ -70,7 +82,7 @@ struct PagesView: View {
                     if !recent.isEmpty {
                         Section("Recent") { ForEach(Array(recent)) { row($0) } }
                     }
-                    Section("Pages") {
+                    Section("Notes") {
                         OutlineGroup(tree, children: \.children) { node in row(node.page) }
                         if stored.pages.isEmpty {
                             Text(problem == nil ? "Loading…" : "No pages yet").foregroundStyle(.secondary)
@@ -82,24 +94,30 @@ struct PagesView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Dogear")
+            .navigationTitle(spaces.count > 1 ? "\(spaceInfo?.symbol ?? "") \(spaceInfo?.label ?? "Dogear")" : "Dogear")
+            .toolbarTitleMenu {
+                // Tap the title to switch space (shown when there is more than one).
+                if spaces.count > 1 {
+                    ForEach(spaces) { sp in
+                        Button { chosenSpace = sp.id } label: {
+                            if sp.id == space { Label("\(sp.symbol) \(sp.label)", systemImage: "checkmark") } else { Text("\(sp.symbol) \(sp.label)") }
+                        }
+                    }
+                }
+            }
             .searchable(text: $query, prompt: "Find a page")
             .refreshable { await refresh() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Button { path.append("") } label: { Label("Open the full editor", systemImage: "doc.richtext") }
-                        Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                        Divider()
-                        Button("Unlink this iPhone", role: .destructive) { confirmUnlink = true }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                    .accessibilityLabel("More")
+                    // Straight to Settings (the full editor and unlinking are in there too).
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { addingTask = true } label: { Image(systemName: "checklist") }
-                        .accessibilityLabel("New task")
                     Button { capturing = true } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("New note")
+                    Button { addingTask = true } label: { Image(systemName: "plus.circle.fill") }
+                        .accessibilityLabel("New task")
                 }
             }
             .navigationDestination(for: String.self) { id in
@@ -122,17 +140,12 @@ struct PagesView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { path = [route] }
                 }
             }
-            .confirmationDialog("Unlink this iPhone?", isPresented: $confirmUnlink, titleVisibility: .visible) {
-                Button("Unlink", role: .destructive) { session.signOut() }
-            } message: {
-                Text("Your notes stay in Dogear. To link again, make a new code on the web. To stop the old key working, remove this iPhone in Settings on the web too.")
-            }
         }
         .task { await refresh() }
         .onAppear {
             if !started {
                 started = true
-                if actions.pending == nil, let route = (StartScreen(rawValue: start) ?? .pages).route { path = [route] }
+                if actions.pending == nil, let route = (StartScreen(rawValue: start) ?? .standard).route { path = [route] }
             }
             runPending()
         }

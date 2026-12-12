@@ -7,6 +7,7 @@ import UIKit
 enum Prefs {
     static let appearance = "appearance"
     static let start = "startScreen"
+    static let space = "space"
     static let reminders = "remindersOn"
     static let lock = "lockOn"
     static let lockDelay = "lockDelay"
@@ -45,11 +46,13 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 enum StartScreen: String, CaseIterable, Identifiable {
-    case pages, today, inbox, last
+    // Tasks come first: the app opens on Today unless changed in Settings.
+    case today, inbox, pages, last
+    static let standard = StartScreen.today
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .pages: return "Page list"
+        case .pages: return "Notes (page list)"
         case .today: return "Today's tasks"
         case .inbox: return "Task inbox"
         case .last: return "Last page I had open"
