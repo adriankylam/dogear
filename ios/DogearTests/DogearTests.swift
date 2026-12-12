@@ -36,10 +36,19 @@ final class PageCacheTests: XCTestCase {
     }
 
     func testDecodesTheServerTree() throws {
-        let json = #"{"now":5,"full":true,"pages":[{"id":"x1","parent_id":null,"kind":"db","title":"","icon":null,"cover":null,"pos":"V","fav":1,"template":0,"props":{},"schema":{"props":[]},"share_key":null,"trashed_at":null,"trash_root":null,"rev":3,"created_at":1,"updated_at":4}],"gone":[],"totals":{},"limits":{}}"#
+        let json = #"{"now":5,"full":true,"pages":[{"id":"x1","parent_id":null,"kind":"db","title":"","icon":null,"cover":null,"pos":"V","fav":true,"template":false,"props":{},"schema":{"props":[]},"share_key":null,"trashed_at":null,"trash_root":null,"rev":3,"created_at":1,"updated_at":4}],"gone":[],"totals":{},"limits":{}}"#
         let r = try JSONDecoder().decode(TreeResponse.self, from: Data(json.utf8))
         XCTAssertEqual(r.pages.first?.displayTitle, "Untitled")
         XCTAssertTrue(r.pages.first?.isFavourite == true)
+    }
+
+    func testReadsTheSavedCopyWithNumbers() throws {
+        let json = #"{"id":"x2","parent_id":null,"kind":"page","title":"T","icon":null,"pos":"a","fav":1,"template":0,"trashed_at":null,"updated_at":4}"#
+        let p = try JSONDecoder().decode(PageSummary.self, from: Data(json.utf8))
+        XCTAssertTrue(p.isFavourite)
+        XCTAssertFalse(p.isTemplate)
+        let again = try JSONDecoder().decode(PageSummary.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(again, p)
     }
 
     func testEscapesTypedText() {

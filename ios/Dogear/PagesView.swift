@@ -136,6 +136,10 @@ struct PagesView: View {
             problem = nil
         } catch let err as APIError where err.error.code == "device_signin" {
             session.signOut(reason: err.errorDescription)
+        } catch let err as APIError {
+            problem = "Dogear said: \(err.errorDescription ?? "error \(err.status)")"
+        } catch is DecodingError {
+            problem = "Dogear sent a list this app version can't read. Update the app in TestFlight."
         } catch {
             problem = stored.pages.isEmpty ? "Can't reach Dogear. Pull down to try again." : "Offline. Showing the list from your last visit."
         }
