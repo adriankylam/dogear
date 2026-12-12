@@ -593,3 +593,5 @@ html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-
 .de-people-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; }
 @media (max-width: 560px) { .de-people-row { grid-template-columns: 1fr; } }
 .de-people h3 { font-size: 1rem; margin: 12px 0 6px; }
+.de-invite-note { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--mini-line); border-radius: 10px; }
+.de-invite-note textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: .9rem; resize: vertical; }
