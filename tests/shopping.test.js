@@ -52,13 +52,58 @@ test('items: amounts, adding up, aisles, store links, text', () => {
     'Fruit and veg\n- Apples\n\nDairy, eggs and fridge\n- Milk');
 });
 
-test('adding many items: amounts added up, new items under their aisle', async () => {
-  const { owner } = await setup();
-  let r = await owner('POST', '/api/v1/shopping/shoplist0001/add', { lines: ['2 bananas', 'Yoghurt', '1 banana', 'Batteries', 'milk'] });
+test('shopping lists: mark, list, add many, tick (remembered), favourites, clear', async () => {
+  const { env, owner } = await setup();
+  let r = await owner('GET', '/api/v1/shopping/shoplist0001');
+  assert.equal(r.data.list.shop, null, 'a plain list until marked');
+  r = await owner('PUT', '/api/v1/shopping/shoplist0001', { list: true });
+  assert.equal(r.status, 200);
+  r = await owner('GET', '/api/v1/shopping');
+  assert.deepEqual(r.data.lists.map((l) => [l.id, l.left]), [['shoplist0001', 3]]);
+
+  r = await owner('POST', '/api/v1/shopping/shoplist0001/add', { lines: ['2 bananas', '- Yoghurt', '1 banana', 'Batteries', 'milk'] });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.deepEqual(r.data, { added: 2, merged: 3 });
+  assert.equal(r.data.added, 2);
+  assert.equal(r.data.merged, 3);
   assert.deepEqual((await todos(owner)).map((b) => b.text), ['3 bananas', 'Milk', 'Yoghurt', 'Bread', 'Batteries']);
-  r = await owner('POST', '/api/v1/shopping/shoplist0001/add', { lines: [] });
+
+  // Ticking remembers the item as bought (without the amount).
+  const items = await todos(owner);
+  const ban = items.find((b) => b.text === '3 bananas');
+  r = await owner('POST', '/api/v1/shopping/shoplist0001/ops', { ops: [{ op: 'check', id: ban.id, checked: true }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.list.shop.recent.map((x) => [x.name, x.n]), [['bananas', 1]]);
+
+  r = await owner('POST', '/api/v1/shopping/shoplist0001/fav', { name: '2L Milk', on: true });
+  assert.deepEqual(r.data.favs, ['Milk']);
+  r = await owner('POST', '/api/v1/shopping/shoplist0001/fav', { name: 'milk', on: false });
+  assert.deepEqual(r.data.favs, []);
+
+  // Done shopping: ticked items go.
+  r = await owner('POST', '/api/v1/shopping/shoplist0001/ops', { ops: [{ op: 'clear' }] });
+  assert.ok(!r.data.list.blocks.some((b) => b.type === 'todo' && b.checked));
+  assert.equal(r.data.list.blocks.filter((b) => b.type === 'todo').length, 4);
+
+  // The list link gets the same screen data, and can add, star and tick too.
+  r = await owner('PATCH', '/api/v1/pages/shoplist0001', { edit: true });
+  const key = r.data.edit_key;
+  const shopper = visitor(env);
+  r = await shopper('GET', `/api/public/list/${key}`);
+  assert.deepEqual(r.data.list.shop.recent.map((x) => x.name), ['bananas']);
+  r = await shopper('POST', `/api/public/list/${key}/add`, { lines: ['2 milk'] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.merged, 1);
+  r = await shopper('POST', `/api/public/list/${key}/fav`, { name: 'Bread', on: true });
+  assert.deepEqual(r.data.favs, ['Bread']);
+  const bread = (await todos(owner)).find((b) => b.text === 'Bread');
+  r = await shopper('POST', `/api/public/list/${key}/ops`, { ops: [{ op: 'check', id: bread.id, checked: true }] });
+  assert.deepEqual(r.data.list.shop.recent.map((x) => x.name).sort(), ['Bread', 'bananas']);
+
+  // Back to a plain page: off the Shopping list, nothing remembered.
+  r = await owner('PUT', '/api/v1/shopping/shoplist0001', { list: false });
+  r = await owner('GET', '/api/v1/shopping');
+  assert.deepEqual(r.data.lists, []);
+  r = await shopper('POST', `/api/public/list/${key}/fav`, { name: 'Bread', on: true });
   assert.equal(r.status, 400);
   r = await owner('POST', '/api/v1/shopping/nosuchpage1/add', { lines: ['x'] });
   assert.equal(r.status, 404);
@@ -68,6 +113,7 @@ test('store products picked on the list page are remembered for every list', asy
   const { env, owner } = await setup();
   let r = await owner('PATCH', '/api/v1/pages/shoplist0001', { edit: true });
   const key = r.data.edit_key;
+  await owner('PUT', '/api/v1/shopping/shoplist0001', { list: true });
   const shopper = visitor(env);
   r = await shopper('POST', `/api/public/list/${key}/product`, { name: '2L Milk', store: 'woolworths', url: 'https://www.woolworths.com.au/shop/productdetails/888140/milk?x=1' });
   assert.equal(r.status, 200);

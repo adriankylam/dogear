@@ -1,7 +1,0 @@
-/* Shopping tools dialog (public/assets/shoptools.js). */
-.de-shop { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 40px); overflow: auto; }
-.de-shop h3 { font-size: 15px; margin: 16px 0 6px; }
-.de-shop section p { margin: 4px 0; }
-.de-shop-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.de-shop textarea { font: inherit; color: var(--mini-text); background: var(--mini-bg); border: 1px solid var(--mini-line); border-radius: 8px; padding: 6px 8px; }
-.de-shop textarea { width: 100%; resize: vertical; margin-bottom: 6px; }

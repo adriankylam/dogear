@@ -15,8 +15,9 @@
   <script src="/shared/mini.1.4.0.js"></script>
   <link rel="stylesheet" href="/share/render.css">
   <link rel="stylesheet" href="/list/list.css">
+  <link rel="stylesheet" href="/list/shopui.css">
   <script src="/list/list.js" type="module"></script>
-  <script type="application/json" id="mini-help">{ "groups": [["This list", [["Enter", "Add the item (adds up amounts if it is already there)"], ["Tap an item's text", "Change it"], ["Ctrl+Shift+L", "Light or dark"]]]] }</script>
+  <script type="application/json" id="mini-help">{ "groups": [["This list", [["Enter", "Add the item (adds up amounts if it is already there)"], ["Tap an item's text", "Change it"], ["Esc", "Clear the add box"], ["Ctrl+Shift+L", "Light or dark"]]]] }</script>
 </head>
 <body>
   <details class="mini-apps mini-apps--corner">
@@ -38,31 +39,6 @@
   <header class="mini-head ls-head">
     <a class="mini-brand mini-brand--compact" href="/list/" aria-label="Dogear"><img class="mini-brand-icon" src="/icons/icon.v2.svg" alt="" width="28" height="28"><span class="mini-brand-name">Dogear</span></a>
   </header>
-  <main class="ls-main">
-    <p class="ls-msg muted" id="msg">Loading…</p>
-    <section id="list" hidden>
-      <h1 class="ls-title"><span id="icon"></span> <span id="title"></span></h1>
-      <form class="ls-add" id="add" autocomplete="off">
-        <input id="new" maxlength="500" placeholder="Add an item" aria-label="New item" enterkeyhint="done">
-        <select id="under" aria-label="Section" hidden></select>
-        <button class="ls-addbtn" type="submit" aria-label="Add">+</button>
-      </form>
-      <div class="ls-bar"><span id="count" class="muted small"></span><span class="ls-opts"><label class="ls-hide small"><input type="checkbox" id="aisles"> By aisle</label><label class="ls-hide small"><input type="checkbox" id="hide"> Hide ticked</label></span></div>
-      <div class="ls-bar ls-shopbar"><label class="small muted">Store buttons <select id="stores" aria-label="Store buttons"><option value="both">Woolworths and Coles</option><option value="woolworths">Woolworths</option><option value="coles">Coles</option><option value="none">None</option></select></label><button type="button" class="ls-copy small" id="copy">Copy list</button></div>
-      <ul class="ls-items" id="items"></ul>
-      <p class="muted small ls-foot"><span id="status">Changes save straight away.</span> Anyone with this link can change the list.</p>
-      <p class="muted small">W and C open the item at Woolworths or Coles (their app if it's installed), where you add it to the trolley. They have no way for other apps to fill the trolley for you. Tap ⋯ on an item to pick the exact product to open next time.</p>
-    </section>
-    <dialog id="products" class="ls-dialog">
-      <form method="dialog">
-        <h2>Products for <span id="pk-name"></span></h2>
-        <p class="muted small">Open the product on the store's site, copy its address and paste it here. Leave a box empty to search instead. This is remembered for every list.</p>
-        <label class="ls-field">Woolworths product link <a id="pk-woolworths-search" target="_blank" rel="noopener noreferrer" class="small">find it</a><input id="pk-woolworths" type="url" inputmode="url" placeholder="https://www.woolworths.com.au/shop/productdetails/…"></label>
-        <label class="ls-field">Coles product link <a id="pk-coles-search" target="_blank" rel="noopener noreferrer" class="small">find it</a><input id="pk-coles" type="url" inputmode="url" placeholder="https://www.coles.com.au/product/…"></label>
-        <p class="small ls-err" id="pk-msg" role="alert"></p>
-        <div class="ls-actions"><button value="cancel" formnovalidate class="ls-btn">Cancel</button><button value="save" class="ls-btn ls-btn--primary">Save</button></div>
-      </form>
-    </dialog>
-  </main>
+  <main class="ls-main" id="list"></main>
 </body>
 </html>

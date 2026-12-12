@@ -6,10 +6,9 @@
 import { json, error } from './lib/http.js';
 import { LIMITS } from './api.js';
 import { searchText } from './text.js';
-import { shopInfo } from './shopping.js';
+import { shopInfo, runOps } from './shopping.js';
 
 const KEY_RE = /^[A-Za-z0-9_-]{20,40}$/;
-const MAX_OPS = 50;
 const MAX_ITEMS = 1000;
 const MAX_TEXT = 500;
 const BLOCK_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -26,7 +25,7 @@ export function blockId() {
 export function parse(text) { try { const v = JSON.parse(text); return Array.isArray(v) ? v : []; } catch { return []; } }
 
 // What a visitor sees: the blocks, with only the fields the list page needs.
-function view(row) {
+export function view(row) {
   const blocks = parse(row.content).map((b) => ({
     id: b.id, type: b.type, text: b.type === 'code' ? escapeHtml(b.text || '') : (b.text || ''),
     indent: b.indent || 0, checked: !!b.checked,
@@ -36,7 +35,7 @@ function view(row) {
 
 // The list plus what its store buttons need (picked products).
 async function listView(env, row) {
-  return { ...view(row), shop: await shopInfo(env) };
+  return { ...view(row), shop: await shopInfo(env, row.id) };
 }
 
 // Applies a visitor's edits to the page's blocks. Returns { blocks } or { err }.
@@ -58,6 +57,10 @@ export function applyOps(blocks, ops) {
       }
       if (out[i] && out[i].type === 'todo' && out[i].indent) item.indent = out[i].indent;
       out.splice(i + 1, 0, item);
+      continue;
+    }
+    if (op.op === 'clear') { // remove every ticked item (done shopping)
+      for (let j = out.length - 1; j >= 0; j--) if (out[j].type === 'todo' && out[j].checked) out.splice(j, 1);
       continue;
     }
     if (!BLOCK_ID_RE.test(String(op.id || ''))) return { err: 'A change names no item' };
@@ -117,19 +120,6 @@ export const listRoutes = {
     if (!KEY_RE.test(key)) return error(404, 'not_found', 'This list is not shared');
     let body;
     try { body = await req.json(); } catch { return error(400, 'bad_request', 'Send JSON'); }
-    const ops = body && body.ops;
-    if (!Array.isArray(ops) || !ops.length) return error(400, 'bad_request', 'Send { "ops": [...] }');
-    if (ops.length > MAX_OPS) return error(400, 'bad_request', `At most ${MAX_OPS} changes at a time`);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const row = await load(env, key);
-      if (!row) return error(404, 'not_found', 'This list is no longer shared');
-      const res = applyOps(parse(row.content), ops);
-      if (res.err) return error(400, 'bad_request', res.err);
-      const out = await saveBlocks(env, row, res.blocks, { key });
-      if (out.err) return out.err;
-      if (out.rev) return json({ list: await listView(env, { ...row, content: out.content, rev: out.rev, updated_at: out.at }) });
-      // Someone changed it at the same moment: read it again and redo the changes on top.
-    }
-    return error(409, 'busy', 'The list is changing a lot right now. Try again.');
+    return runOps(env, () => load(env, key), body && body.ops, { key });
   },
 };

@@ -2,7 +2,7 @@
 // database), quick find, trash, settings, sharing, history, import and export.
 import { esc, renderReadOnly, plain } from '/share/render.js';
 import { store, api, newId, posBetween, byPos, ApiError } from './store.js';
-import { shoppingDialog } from './shoptools.js';
+import { mountShopList } from '/list/shopui.js';
 import { $, $$, h, menu, popover, closeMenus, ICONS, toast, confirmDialog, promptDialog, emojiPicker, relTime, dateTime, debounce } from './ui.js';
 import { createEditor } from './editor.js';
 import { mountDatabase, renderRowProps, defaultSchema, configure as configureDb, schemaOf, downloadCsv } from './dbview.js';
@@ -98,11 +98,12 @@ function renderSide() {
   const favs = [...store.pages.values()].filter((p) => p.fav && !p.trashed_at).sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
   const templates = [...store.pages.values()].filter((p) => p.template && !p.trashed_at && !isRow(p));
   const trashCount = [...store.pages.values()].filter((p) => p.trashed_at && p.trash_root).length;
-  const roots = store.children(null).filter((p) => !p.template);
+  const roots = store.children(null).filter((p) => !p.template && !isShopList(p.id));
   const scroll = $('.de-tree-wrap', side)?.scrollTop || 0;
   side.querySelector('.de-side-body').innerHTML = `
     ${spaceSwitch()}
     ${taskNav()}
+    ${shopNav()}
     ${favs.length ? `<section class="de-sec"><h2 class="de-sec-title">Favourites</h2><ul class="de-tree" role="tree">${favs.map((p) => treeItem(p, 0, true)).join('')}</ul></section>` : ''}
     <section class="de-sec"><h2 class="de-sec-title">Pages <button type="button" class="icon-btn tiny" data-act="newroot" aria-label="New page" title="New page">${ICONS.plus}</button></h2>
       <ul class="de-tree" role="tree" data-root="1">${roots.map((p) => treeItem(p, 0)).join('') || '<li class="de-tree-empty muted">No pages yet</li>'}</ul></section>
@@ -388,6 +389,7 @@ side.addEventListener('click', (e) => {
   if (act === 'add' && id) { newPage({ parent: id }); return; }
   if (act === 'more' && id) { pageMenu(e.target.closest('button'), store.get(id)); return; }
   if (act === 'newroot') { newMenu(e.target.closest('button')); return; }
+  if (act === 'newshop') { e.preventDefault(); newShopList(); return; }
   if (act === 'new') { newMenu(e.target.closest('button')); return; }
   if (act === 'space') { spaceMenu(e.target.closest('button')); return; }
   if (act === 'find') { quickFind(); return; }
@@ -501,24 +503,14 @@ function pageMenu(anchor, p) {
     !row ? { label: p.template ? 'Stop using as a template' : 'Use as a template', icon: ICONS.template, onClick: () => { store.update(p.id, { template: !p.template }); toast(p.template ? 'Saved as a template. Find it under New.' : 'No longer a template'); } } : null,
     '-',
     { label: 'Share…', icon: ICONS.share, onClick: () => shareDialog(p) },
-    p.kind === 'page' && !row && store.isOwner ? { label: 'Shopping tools…', icon: '🛒', onClick: () => openShopping(p) } : null,
+    p.kind === 'page' && !row && store.isOwner ? (isShopList(p.id)
+      ? { label: 'Open as a shopping list', icon: '🛒', onClick: () => go(`/shopping/${p.id}`) }
+      : { label: 'Use as a shopping list', icon: '🛒', onClick: () => makeShopList(p) }) : null,
     p.kind !== 'db' ? { label: 'Page history', icon: ICONS.history, onClick: () => historyDialog(p) } : null,
     p.kind === 'db' ? { label: 'Download as CSV', icon: ICONS.export, onClick: () => downloadCsv(p) } : { label: 'Download as Markdown', icon: ICONS.export, onClick: () => exportPageMd(p, { lookup, fileUrl }) },
     '-',
     { label: 'Move to trash', icon: ICONS.trash, danger: true, kbd: '', onClick: () => trashPage(p) },
   ]);
-}
-
-// Shopping tools change the list on the server (adding many items), so unsaved edits go first
-// and the page is read again afterwards.
-function openShopping(p) {
-  shoppingDialog(p, {
-    beforeChange: async () => { if (current && current.editor) current.editor.flush(); await store.flush().catch(() => {}); },
-    reload: async () => {
-      try { await store.content(p.id, { fresh: true }); } catch { /* offline: next open */ }
-      if (current && current.id === p.id) { closeCurrent(); showPage(p.id); }
-    },
-  });
 }
 
 function trashPage(p) {
@@ -590,6 +582,7 @@ function pagePicker(anchor, cb, { top = false, exclude = null, title = 'Link to 
 // ---------- Page view ----------
 function closeCurrent() {
   if (closeTasks) { closeTasks(); closeTasks = null; }
+  if (shopView) { shopView.unmount(); shopView = null; }
   if (!current) return;
   if (current.editor) current.editor.destroy();
   if (current.db) current.db.destroy();
@@ -739,6 +732,7 @@ main.addEventListener('click', (e) => {
   if (!act) return;
   const p = current && store.get(current.id);
   if (act === 'side') { openSide(); return; }
+  if (act === 'newshop') { newShopList(); return; }
   if (!p) return;
   const btn = e.target.closest('[data-act]');
   if (act === 'fav') store.update(p.id, { fav: !p.fav });
@@ -1201,6 +1195,93 @@ tasks.addEventListener('change', () => { renderSideSoon(); });
 let sideT = 0;
 function renderSideSoon() { clearTimeout(sideT); sideT = setTimeout(renderSide, 100); }
 
+// ---------- Shopping ----------
+// Shopping lists are pages marked as one (src/shopping.js). They get their own sidebar section
+// and screen (public/list/shopui.js, the same screen as the list link), not the page editor.
+let shopView = null;
+let shopLists = JSON.parse(localStorage.getItem('dogear:shopping') || '[]');
+const isShopList = (id) => shopLists.some((l) => l.id === id);
+
+async function loadShopLists() {
+  if (!store.isOwner) return;
+  try {
+    shopLists = (await api('GET', '/api/v1/shopping')).lists;
+    localStorage.setItem('dogear:shopping', JSON.stringify(shopLists));
+    renderSideSoon();
+  } catch { /* offline: keep the last copy */ }
+}
+
+function shopNav() {
+  if (!store.isOwner) return '';
+  const lists = shopLists.filter((l) => !store.space || !l.space_id || l.space_id === store.space || !store.get(l.id));
+  return `<section class="de-sec"><h2 class="de-sec-title">Shopping <button type="button" class="icon-btn tiny" data-act="newshop" aria-label="New shopping list" title="New shopping list">${ICONS.plus}</button></h2>
+    <ul class="de-side-links de-task-nav">${lists.map((l) => `<li><a href="#/shopping/${esc(l.id)}" data-nav="shopping/${esc(l.id)}"><span class="tk-nav-icon">${esc(l.icon || '🛒')}</span><span>${esc(l.title || 'Shopping')}</span>${l.left ? `<small>${l.left}</small>` : ''}</a></li>`).join('')
+      || '<li><a href="#/shopping" data-act="newshop" class="muted">' + ICONS.plus + '<span>New shopping list</span></a></li>'}</ul></section>`;
+}
+
+async function makeShopList(p) {
+  try {
+    if (current && current.editor) current.editor.flush();
+    await store.flush();
+    await api('PUT', `/api/v1/shopping/${p.id}`, { list: true });
+    await loadShopLists();
+    go(`/shopping/${p.id}`);
+  } catch (err) { toast(err.status ? err.message : 'That needs a connection'); }
+}
+
+async function newShopList() {
+  const title = await promptDialog('New shopping list', { value: shopLists.length ? '' : 'Shopping', label: 'Name', ok: 'Make list' });
+  if (title == null) return;
+  const p = store.create({ title: title.trim().slice(0, 500) || 'Shopping', icon: '🛒' });
+  makeShopList(p);
+}
+
+function showShopping(hash) {
+  const id = hash.split('/')[2];
+  if (!id) {
+    if (shopLists.length) { location.hash = `#/shopping/${shopLists[0].id}`; return; }
+    closeCurrent();
+    main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb current">🛒 Shopping</span></nav></div>
+      <div class="de-panel"><h1>Shopping</h1><p class="muted">A shopping list sorts itself by aisle, adds up amounts, remembers what you buy, and has Woolworths and Coles buttons. Share its link so others can add and tick items on their phone.</p>
+      <p><button type="button" class="btn primary" data-act="newshop">New shopping list</button></p></div>`;
+    document.title = 'Shopping · Dogear';
+    return;
+  }
+  if (shopView && shopView.id === id) return;
+  closeCurrent();
+  const p = store.get(id);
+  document.title = `${p ? titleOf(p) : 'Shopping'} · Dogear`;
+  main.innerHTML = `<div class="de-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><a class="de-crumb" href="#/shopping">🛒 Shopping</a></nav>
+    ${p ? `<button type="button" class="btn small de-sharebtn" data-act="shopshare">${ICONS.share}<span>Share</span></button><button type="button" class="icon-btn" data-act="shopmenu" aria-label="List options" title="List options">${ICONS.dots}</button>` : ''}</div><div class="sh-host"></div>`;
+  const base = `/api/v1/shopping/${id}`;
+  shopView = mountShopList($('.sh-host', main), {
+    id,
+    get: () => api('GET', base),
+    ops: (ops) => api('POST', `${base}/ops`, { ops }),
+    add: (lines) => api('POST', `${base}/add`, { lines }),
+    fav: (name, on) => api('POST', `${base}/fav`, { name, on }),
+    product: (name, store_, url) => api('POST', `${base}/product`, { name, store: store_, url }),
+  });
+  shopView.id = id;
+  const bar = $('.de-pagebar', main);
+  bar.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    const page = store.get(id);
+    if (!page) return;
+    if (act === 'shopshare') shareDialog(page);
+    if (act === 'shopmenu') menu(e.target.closest('[data-act]'), [
+      { heading: titleOf(page) },
+      { label: 'Rename', icon: '✎', onClick: async () => { const t = await promptDialog('Rename list', { value: page.title }); if (t != null) { store.update(id, { title: t.slice(0, 500) }); setTimeout(() => { loadShopLists(); shopView && shopView.redraw(); }, 800); } } },
+      { label: 'Open as a page', icon: ICONS.page, onClick: () => go(`/p/${id}`) },
+      { label: 'Make it a plain page', icon: '↩', onClick: async () => { try { await api('PUT', `/api/v1/shopping/${id}`, { list: false }); await loadShopLists(); go(`/p/${id}`); } catch (err) { toast(err.message); } } },
+      '-',
+      { label: 'Move to trash', icon: ICONS.trash, danger: true, onClick: () => { trashPage(page); shopLists = shopLists.filter((l) => l.id !== id); renderSide(); go('/shopping'); } },
+    ]);
+  });
+}
+// Item counts in the sidebar follow along.
+setInterval(() => { if (!document.hidden && location.hash.startsWith('#/shopping')) loadShopLists(); }, 30000);
+
 // ---------- Routing ----------
 function route() {
   const hash = location.hash.replace(/^#/, '') || '/';
@@ -1208,6 +1289,7 @@ function route() {
   const m = /^\/p\/([A-Za-z0-9_-]+)/.exec(hash);
   if (m) showPage(m[1]);
   else if (hash === '/tasks' || hash.startsWith('/tasks/')) showTasks(hash);
+  else if (hash === '/shopping' || hash.startsWith('/shopping/')) showShopping(hash);
   else if (hash === '/trash') showTrash();
   else if (hash === '/settings') showSettings();
   else if (hash === '/new') { history.replaceState(null, '', '#/'); newPage(); return; }
@@ -1288,6 +1370,7 @@ const firstPaint = (async () => {
   route();
   await store.sync();
   store.flush();
+  loadShopLists();
   if (!current && location.hash.replace(/^#/, '') === '' && !$('.de-welcome')) route();
   if ($('.de-welcome') && store.children(null).length) route();
 })();
