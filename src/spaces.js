@@ -3,7 +3,7 @@
 // spaces and move a page (with everything inside it) from one space to another.
 
 import { json, error } from './lib/http.js';
-import { access, SPACE_ID } from './roles.js';
+import { access, SPACE_ID, ROLES } from './roles.js';
 import { SUBTREE, IN_SUBTREE, deleteForever } from './api.js';
 
 export const SPACE_LIMITS = { spaces: 50, name: 80 };
@@ -92,6 +92,67 @@ export const spaceRoutes = {
     const { results } = await db.prepare('SELECT id FROM pages WHERE space_id = ? LIMIT 2000').bind(id).all();
     await deleteForever(env, results.map((r) => r.id));
     await db.prepare('DELETE FROM spaces WHERE id = ?').bind(id).run();
+    // Its roles in the shared sign-in go too (best effort: a leftover role opens nothing).
+    if (env.COLLAR) {
+      try {
+        const r = await env.COLLAR.listMembers(id);
+        for (const m of (r && r.ok && r.members) || []) await env.COLLAR.removeRole({ userId: m.userId, scope: id, by: byId(a) });
+      } catch (err) { console.error('collar cleanup', err); }
+    }
+    return json({ ok: true });
+  },
+
+  // ---- People in a shared space (roles live in Collar, the shared sign-in; scope = space id) ----
+  'GET /api/v1/spaces/:id/members': async (req, env, ctx, { id }) => {
+    const a = await access(env, ctx);
+    const s = a.spaces.find((x) => x.id === id);
+    if (!s) return error(404, 'not_found', 'No such space');
+    if (s.kind === 'personal') return json({ members: [], canManage: false, available: !!env.COLLAR });
+    if (!env.COLLAR) return json({ members: [], canManage: false, available: false });
+    const r = await env.COLLAR.listMembers(id);
+    if (!r || !r.ok) return collarError(r);
+    const members = r.members.map((m) => ({ userId: m.userId, email: m.email, name: m.name || '', role: m.role, status: m.status }));
+    return json({ members, canManage: a.can(id, 'owner'), available: true, you: a.user.owner ? null : a.user.id });
+  },
+
+  // { email, name?, role } -> invites the person to this space through Collar. They see it
+  // the next time they open Dogear (Access must let their email sign in too).
+  'POST /api/v1/spaces/:id/members': async (req, env, ctx, { id }) => {
+    const a = await access(env, ctx);
+    const fail = manageCheck(env, a, id);
+    if (fail) return fail;
+    const b = await body(req);
+    const email = String((b && b.email) || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return error(400, 'bad_request', 'Enter an email address');
+    const role = String((b && b.role) || 'editor');
+    if (!ROLES.includes(role)) return error(400, 'bad_request', 'Role must be viewer, editor or owner');
+    const name = String((b && b.name) || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const r = await env.COLLAR.invite({ email, name, scope: id, role, by: byId(a) });
+    if (!r || !r.ok) return collarError(r);
+    return json({ ok: true, created: !!r.created }, { status: 201 });
+  },
+
+  'PATCH /api/v1/spaces/:id/members/:userId': async (req, env, ctx, { id, userId }) => {
+    const a = await access(env, ctx);
+    const fail = manageCheck(env, a, id);
+    if (fail) return fail;
+    const b = await body(req);
+    const role = String((b && b.role) || '');
+    if (!ROLES.includes(role)) return error(400, 'bad_request', 'Role must be viewer, editor or owner');
+    const r = await env.COLLAR.setRole({ userId, scope: id, role, by: byId(a) });
+    if (!r || !r.ok) return collarError(r);
+    return json({ ok: true });
+  },
+
+  'DELETE /api/v1/spaces/:id/members/:userId': async (req, env, ctx, { id, userId }) => {
+    const a = await access(env, ctx);
+    // Anyone may leave a space; only its owners remove others.
+    if (!(a.role(id) && userId === a.user.id)) {
+      const fail = manageCheck(env, a, id);
+      if (fail) return fail;
+    } else if (!env.COLLAR) return error(503, 'no_collar', 'Sharing is not set up');
+    const r = await env.COLLAR.removeRole({ userId, scope: id, by: byId(a) });
+    if (!r || !r.ok) return collarError(r);
     return json({ ok: true });
   },
 
@@ -125,3 +186,21 @@ export const spaceRoutes = {
     return json({ ok: true, moved: results.length, space_id: to, updated_at: t });
   },
 };
+
+// The Collar user id of whoever acts (null for the owner, whom Collar knows by email).
+function byId(a) { return a.user.owner ? null : a.user.id; }
+
+function manageCheck(env, a, id) {
+  const s = a.spaces.find((x) => x.id === id);
+  if (!s) return error(404, 'not_found', 'No such space');
+  if (s.kind === 'personal') return error(400, 'personal', "A private space can't be shared. Make a shared space instead.");
+  if (!a.can(id, 'owner')) return error(403, 'not_owner', 'Only the space owner can change who is in it');
+  if (!env.COLLAR) return error(503, 'no_collar', 'Sharing is not set up (Dogear has no COLLAR binding)');
+  return null;
+}
+
+function collarError(r) {
+  if (!r) return error(503, 'collar_unavailable', 'The shared sign-in did not answer. Try again in a minute.');
+  const status = r.status >= 400 && r.status < 600 ? r.status : 503;
+  return error(status, r.code || 'collar_error', r.error || 'The shared sign-in refused that');
+}

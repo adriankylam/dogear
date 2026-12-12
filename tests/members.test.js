@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { freshEnv, client } from './helpers.js';
+import { clearCollarCache } from '../src/lib/collar.js';
+import { fakeCollar } from './fake-collar.js';
+
+function setup() {
+  clearCollarCache();
+  const env = freshEnv({ COLLAR: fakeCollar() });
+  const owner = client(env);
+  const as = (email) => { const e = { ...env, DEV_EMAIL: undefined, DEV_MEMBER: email }; return (...a) => { clearCollarCache(); return client(e)(...a); }; };
+  return { env, owner, as };
+}
+
+test('an invited person sees their own private space and the shared space, nothing else', async () => {
+  const { env, owner, as } = setup();
+  await owner('POST', '/api/v1/pages', { id: 'ownerpage1', title: 'Adrian only' });
+  await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
+  await owner('POST', '/api/v1/pages', { id: 'familypg01', title: 'Holidays', space_id: 'sp-family01' });
+
+  // Not invited yet: no entry.
+  let r = await as('sam@example.com')('GET', '/api/v1/tree');
+  assert.equal(r.status, 403);
+  assert.equal(r.data.code, 'not_invited');
+
+  r = await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'Sam@Example.com', name: 'Sam', role: 'viewer' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const sam = as('sam@example.com');
+  r = await sam('GET', '/api/v1/tree');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.spaces.map((s) => [s.kind, s.role]).sort(), [['personal', 'owner'], ['shared', 'viewer']]);
+  assert.match(r.data.personal, /^personal-u_test1$/);
+  assert.deepEqual(r.data.pages.map((p) => p.id), ['familypg01']);
+
+  // The owner's private page is out of reach in every way.
+  for (const path of ['/api/v1/pages/ownerpage1', '/api/v1/pages/ownerpage1/history']) {
+    r = await sam('GET', path);
+    assert.equal(r.status, 404, path);
+  }
+  r = await sam('GET', '/api/v1/search?q=Adrian');
+  assert.equal(JSON.stringify(r.data).includes('ownerpage1'), false);
+  r = await sam('GET', '/api/v1/export');
+  assert.deepEqual(r.data.pages.map((p) => p.id), ['familypg01']);
+
+  // A viewer can't write in the shared space, but can in their own.
+  r = await sam('PATCH', '/api/v1/pages/familypg01', { title: 'Mine now' });
+  assert.equal(r.status, 403);
+  r = await sam('POST', '/api/v1/pages', { id: 'sampage001', title: 'Sam notes' });
+  assert.equal(r.data.page.space_id, 'personal-u_test1');
+  // ...and the owner never sees Sam's private page.
+  r = await owner('GET', '/api/v1/tree');
+  assert.equal(r.data.pages.some((p) => p.id === 'sampage001'), false);
+  assert.equal(r.data.spaces.some((s) => s.id === 'personal-u_test1'), false);
+  r = await owner('GET', '/api/v1/pages/sampage001');
+  assert.equal(r.status, 404);
+
+  // Owner-only parts of Dogear are closed to members.
+  for (const [m, path] of [['GET', '/api/v1/devices'], ['GET', '/api/v1/keys'], ['GET', '/api/v1/health'], ['POST', '/api/v1/import/vikunja'], ['GET', '/api/v1/quick/tasks']]) {
+    r = await sam(m, path, m === 'POST' ? {} : undefined);
+    assert.equal(r.status, 403, path);
+    assert.equal(r.data.code, 'owner_only');
+  }
+
+  // Made an editor: now they can write there, but still can't manage members.
+  const uid = env.COLLAR.users.get('sam@example.com').userId;
+  r = await owner('PATCH', `/api/v1/spaces/sp-family01/members/${uid}`, { role: 'editor' });
+  assert.equal(r.status, 200);
+  r = await sam('PATCH', '/api/v1/pages/familypg01', { title: 'Holidays 2027' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await sam('POST', '/api/v1/spaces/sp-family01/members', { email: 'x@example.com', role: 'owner' });
+  assert.equal(r.status, 403);
+  r = await sam('GET', '/api/v1/spaces/sp-family01/members');
+  assert.deepEqual(r.data.members.map((m) => [m.email, m.role]), [['sam@example.com', 'editor']]);
+  assert.equal(r.data.canManage, false);
+
+  // Leaving: Sam removes themself; the space is gone from their tree.
+  r = await sam('DELETE', `/api/v1/spaces/sp-family01/members/${uid}`);
+  assert.equal(r.status, 200);
+  r = await sam('GET', '/api/v1/tree');
+  assert.equal(r.status, 403); // no roles left in Dogear at all = not invited
+});
+
+test('a space a member makes is theirs; tasks follow the same rules', async () => {
+  const { owner, as } = setup();
+  await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
+  await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'kim@example.com', role: 'editor' });
+  const kim = as('kim@example.com');
+  let r = await kim('POST', '/api/v1/spaces', { id: 'sp-kimclub', name: 'Book club' });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.space.role, 'owner');
+  // The Dogear owner sees every shared space (and can manage it).
+  r = await owner('GET', '/api/v1/spaces');
+  assert.ok(r.data.spaces.some((s) => s.id === 'sp-kimclub' && s.role === 'owner'));
+
+  r = await owner('POST', '/api/v1/tasks/batch', { projects: [{ id: 'projown001', name: 'Mine', pos: 'm', space_id: 'personal-owner' }, { id: 'projfam001', name: 'Family jobs', pos: 'n', space_id: 'sp-family01' }],
+    tasks: [{ id: 'taskown001', title: 'secret', pos: 'm', project_id: 'projown001' }, { id: 'taskfam001', title: 'Bins', pos: 'm', project_id: 'projfam001' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await kim('GET', '/api/v1/tasks');
+  assert.deepEqual(r.data.tasks.map((t) => t.id), ['taskfam001']);
+  assert.deepEqual(r.data.projects.map((p) => p.id), ['projfam001']);
+});

@@ -6,6 +6,8 @@
 
 import { error } from './lib/http.js';
 import { verifyAccess, signinReason, reasonCode } from './lib/access.js';
+import { verifyMember, CollarUnavailable } from './members.js';
+import { collarUser } from './lib/collar.js';
 import { ensureSchema } from './db.js';
 import { makeApi, publicApi } from './api.js';
 import { deviceFromRequest } from './devices.js';
@@ -78,7 +80,21 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
   if (url.pathname.startsWith('/api/ext/')) return handleExt(request, env, ctx, url, apiImpl);
 
   let who = await verifyAccess(request, env);
+  let member = null;
   if (!who && env.DEV_EMAIL && isLocal(url)) who = env.DEV_EMAIL; // wrangler dev only
+  if (!who && env.COLLAR) {
+    // Someone other than the owner: allowed in only if Collar has them invited to Dogear.
+    // (DEV_MEMBER: an email to act as, for wrangler dev and tests only.)
+    let m = null;
+    try {
+      m = env.DEV_MEMBER && isLocal(url) ? { email: env.DEV_MEMBER, user: await collarUser(env, env.DEV_MEMBER) } : await verifyMember(request, env);
+    } catch (err) {
+      if (err instanceof CollarUnavailable) return error(503, 'collar_unavailable', 'Sign-in is having a moment. Try again in a minute.');
+      throw err;
+    }
+    if (m && !m.user) return error(403, 'not_invited', `${m.email} isn't invited to Dogear. Ask Adrian to add you to a space.`);
+    if (m) { member = m.user; who = m.email; }
+  }
   if (!who) {
     // Say which part is missing, so a setup mistake is obvious (no secret values are shown).
     const why = signinReason(request, env);
@@ -89,6 +105,7 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
   }
 
   const write = !['GET', 'HEAD'].includes(request.method);
+  if (member && !MEMBER_PATHS.test(url.pathname)) return error(403, 'owner_only', 'Only the owner of this Dogear can use that');
   if (who === 'service' && (write || !SERVICE_READS.test(url.pathname))) return error(403, 'read_only', 'This token can only read health');
   if (write && !writeGuard(request, url)) return error(403, 'cross_site', 'Writes must come from the Dogear page');
 
@@ -99,9 +116,13 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
 
   const fail = await schemaOr500(env);
   if (fail) return fail;
-  const res = await apiImpl(request, env, { ...ctx, who });
+  const res = await apiImpl(request, env, { ...ctx, who, member });
   return res || error(404, 'not_found', 'Not found');
 }
+
+// What invited people can use: their pages, tasks and spaces (all checked per space). The
+// rest (devices, API keys, imports, reminders, Park and Bone, health) stays the owner's.
+const MEMBER_PATHS = /^\/api\/v1\/(tree|pages(\/.*)?|contents|search|files(\/[^/]+)?|trash\/empty|history\/[^/]+|spaces(\/.*)?|tasks(\/batch)?|export)$/;
 
 const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
 
