@@ -3,3 +3,6 @@ Dogear.xcodeproj/
 Dogear/Info.plist
 build/
 *.xcresult
+DogearWidget/Info.plist
+DogearShare/Info.plist
+*.entitlements

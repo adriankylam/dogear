@@ -17,6 +17,8 @@ targets:
     platform: iOS
     sources:
       - path: Dogear
+      - path: Shared
+      - path: DogearWidget/WidgetIntent.swift
       - path: Web            # the web app, copied in by scripts/bundle-web.sh
         type: folder
         buildPhase: resources
@@ -32,6 +34,13 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+    dependencies:
+      - target: DogearWidget
+      - target: DogearShare
+    entitlements:
+      path: Dogear/Dogear.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.adrianlam.dogear.shared"]
     info:
       path: Dogear/Info.plist
       properties:
@@ -50,6 +59,57 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.adrianlam.dogear.pair
             CFBundleURLSchemes: [dogear]
+  # "My tasks" on the Home Screen and Lock Screen.
+  DogearWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DogearWidget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.adrianlam.dogear.widget
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Dogear
+        SKIP_INSTALL: YES
+    entitlements:
+      path: DogearWidget/DogearWidget.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.adrianlam.dogear.shared"]
+    info:
+      path: DogearWidget/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  # "Add to Dogear" in the Share sheet.
+  DogearShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DogearShare
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.adrianlam.dogear.share
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Dogear
+        SKIP_INSTALL: YES
+    entitlements:
+      path: DogearShare/DogearShare.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.adrianlam.dogear.shared"]
+    info:
+      path: DogearShare/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
   DogearTests:
     type: bundle.unit-test
     platform: iOS

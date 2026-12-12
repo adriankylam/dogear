@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import WidgetKit
 
 @main
 struct DogearApp: App {
@@ -32,7 +33,7 @@ struct DogearApp: App {
             if now == .background { lock.wentToBackground() }
             if now == .active { lock.cameBack() }
             guard now == .active || now == .background, let link = session.link else { return }
-            if now == .background { Reminders.scheduleBackground() }
+            if now == .background { Reminders.scheduleBackground(); WidgetCenter.shared.reloadAllTimelines() }
             Task { await Reminders.refresh(link: link) }
         }
     }

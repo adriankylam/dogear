@@ -19,7 +19,17 @@ A SwiftUI app around Dogear's own web editor (the "middle path"):
 - **Shared style:** `/shared/mini.css` is fetched live from adrianlam.com like on the web, with the
   last copy kept for offline use.
 
-Later: Home Screen widget, share sheet extension, iPad layout, native screens where they pay off.
+- **Widget** (`DogearWidget/`): "My tasks" for the Home Screen (small, medium, large) and the Lock
+  Screen: what's due today and overdue, with a tick box per task (runs in the widget through the
+  tasks API, `WidgetIntent.swift`). Tapping it opens the task list (`dogear://tasks`).
+- **Share sheet** (`DogearShare/`): "Add to Dogear" makes a task from shared text or a link (the
+  words are read like quick add; the link goes in the notes).
+- The app, widget and share sheet read the device key from one Keychain group
+  (`<team>.com.adrianlam.dogear.shared`, entitlements in `project.yml`). The TestFlight job gives
+  the unsigned archive those entitlements before the export signs it. If the group isn't there,
+  the app keeps working and the extensions say to open Dogear.
+
+Later: iPad layout, more native screens where they pay off.
 
 ## Server side
 
