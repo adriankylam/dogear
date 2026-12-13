@@ -342,6 +342,8 @@ export const taskRoutes = {
         weekly: Math.max(0, Math.min(500, Math.round(Number(p.weekly) || 0))),
         daysOff: Array.isArray(p.daysOff) ? [...new Set(p.daysOff.map(Number).filter((n) => n >= 0 && n <= 6))] : [],
         vacation: !!p.vacation,
+        // My tasks on a day with nothing due: undated Inbox tasks (default), every collection's, or none.
+        undated: ['inbox', 'all', 'none'].includes(p.undated) ? p.undated : 'inbox',
       };
       stmts.push(db.prepare('INSERT INTO task_prefs (user_id, prefs, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs, updated_at = excluded.updated_at').bind(userId, JSON.stringify(clean), t));
     }

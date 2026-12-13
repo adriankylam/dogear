@@ -440,9 +440,11 @@ function render() {
     if (overdue.length) sections.push({ title: 'Overdue', tasks: overdue, action: '<button type="button" class="btn ghost small" data-act="reschedule">Move to today</button>', overdue: true });
     const dayLabel = (day) => parseDay(day).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
     const todays = tasks.open((t) => when(t) === d && !t.parent_id).sort(byDue);
-    const inboxN = tasks.open((t) => !t.due && !t.deadline && !t.parent_id).length;
+    const undated = tasks.goals().undated || 'inbox';
+    const restTest = (t) => !t.due && !t.deadline && !t.parent_id && (undated === 'all' || !t.project_id);
+    const inboxN = undated === 'none' ? 0 : tasks.open(restTest).length;
     sections.push({ title: `Today · ${dayLabel(d)}`, tasks: todays, add: { due: d }, addIn: true, zone: { due: d },
-      note: todays.length || overdue.length ? '' : `Nothing due today.${inboxN ? ' Your other tasks are below.' : ''}` });
+      note: todays.length || overdue.length ? '' : `Nothing due today.${inboxN ? (undated === 'all' ? ' Your other tasks are below.' : ' Your Inbox is below.') : ''}` });
     for (let i = 1; i < 14; i++) {
       const day = addDays(d, i);
       const list = tasks.open((t) => when(t) === day && !t.parent_id).sort(byDue);
@@ -453,9 +455,9 @@ function render() {
     // A clear day: show everything else too (tasks with no date), Inbox first, then by collection.
     if (!todays.length && !overdue.length && inboxN) {
       const order = new Map(tasks.flatTree().map(({ p }, i) => [p.id, i]));
-      const rest = tasks.open((t) => !t.due && !t.deadline && !t.parent_id)
+      const rest = tasks.open(restTest)
         .sort((a, b) => ((a.project_id ? order.get(a.project_id) ?? 1e6 : -1) - (b.project_id ? order.get(b.project_id) ?? 1e6 : -1)) || byPos(a, b));
-      sections.push({ title: 'No date', tasks: rest });
+      sections.push({ title: undated === 'all' ? 'No date' : 'Inbox', link: null, tasks: rest });
     }
   } else if (view === 'inbox' || view === 'p') {
     const base = here ? { project_id: here } : {};

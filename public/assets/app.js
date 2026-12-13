@@ -1029,6 +1029,9 @@ function showSettings() {
         <label class="field">Font<select data-set="font"><option value="sans">Sans serif</option><option value="serif">Serif</option><option value="mono">Monospace</option></select></label>
         <label class="de-switch"><input type="checkbox" data-set="wide"><span>Full width pages</span></label>
         <label class="de-switch"><input type="checkbox" data-set="small"><span>Smaller text</span></label></section>
+      <section class="de-card"><h2>Tasks</h2>
+        <label class="field">When nothing is due today, My tasks also shows<select data-undated><option value="inbox">Inbox tasks</option><option value="all">Inbox and every collection</option><option value="none">Nothing more</option></select></label>
+        <p class="muted small">Only tasks without a date. Saved with your account, so it's the same on every device.</p></section>
       <section class="de-card"><h2>Offline</h2>
         <label class="de-switch"><input type="checkbox" data-set="offline"><span>Keep every page on this device, so all of them open offline</span></label>
         <p class="muted small" data-offline-status></p></section>
@@ -1082,6 +1085,9 @@ GET  /projects</pre></details></section>
       </div>
     </div>`;
   $('[data-set="font"]', main).value = settings.font;
+  const und = $('[data-undated]', main);
+  und.value = tasks.goals().undated || 'inbox';
+  und.onchange = () => { tasks.setGoals({ undated: und.value }); toast('Saved'); };
   $('[data-set="wide"]', main).checked = settings.wide;
   $('[data-set="small"]', main).checked = settings.small;
   $('[data-set="offline"]', main).checked = !!settings.offline;

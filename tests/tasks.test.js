@@ -189,7 +189,7 @@ test('saved filters, the finished-task log and goals', async () => {
   r = await api('GET', `/api/v1/tasks?since=${since}`);
   assert.equal(r.data.filters[0].query, 'p1 | overdue');
   assert.equal(r.data.done.length, 1);
-  assert.deepEqual(r.data.prefs, { daily: 3, weekly: 15, daysOff: [0, 6], vacation: false });
+  assert.deepEqual(r.data.prefs, { daily: 3, weekly: 15, daysOff: [0, 6], vacation: false, undated: 'inbox' });
   r = await api('POST', '/api/v1/tasks/batch', { filters: [{ id: 'filt00002', name: '', query: 'x', pos: 'V' }] });
   assert.equal(r.status, 400);
   // Undo takes the entry out again; deleting a filter removes it.
