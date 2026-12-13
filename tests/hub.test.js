@@ -164,3 +164,12 @@ test('Feeds: one article by id, and list pictures skip tracking pixels', async (
   r = await api('GET', '/api/v1/feeds/item/abc');
   assert.equal(r.status, 404);
 });
+
+test('Feed icons come from Paws, 404 when it has none', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const PAWS = { fetch: async (req) => (new URL(req.url).pathname === '/icons/3' ? new Response(png, { headers: { 'content-type': 'image/png' } }) : new Response('No icon', { status: 404 })) };
+  const api = client(freshEnv({ PAWS }));
+  const res = await api('GET', '/api/v1/feeds/icon/3');
+  assert.equal(res.status, 200);
+  assert.equal((await api('GET', '/api/v1/feeds/icon/4')).status, 404);
+});

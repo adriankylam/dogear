@@ -232,7 +232,7 @@ function askBar(getHome) {
 // ======================================================================
 // Feeds (Paws), Reeder-style: sources, timeline, reader
 // ======================================================================
-const feedsState = { subs: null, lists: new Map(), byId: new Map(), scroll: new Map() };
+const feedsState = { subs: null, lists: new Map(), byId: new Map(), scroll: new Map(), counts: {}, countsLoading: {} };
 const EDGE = 28; // px from the left edge where a swipe means back (phone)
 const STREAM_NAME = (s) => {
   if (s === 'all') return 'All unread';
@@ -248,11 +248,45 @@ const imgUrl = (src, base) => { try { const u = new URL(src, base || undefined);
 // Dogear, links open outside. The page's CSP blocks scripts and inline handlers anyway.
 const KEEP = new Set(['P', 'BR', 'A', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'DEL', 'INS', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'CODE', 'IMG', 'FIGURE', 'FIGCAPTION', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION', 'HR', 'SUP', 'SUB', 'SPAN', 'DIV', 'SMALL', 'MARK', 'DL', 'DT', 'DD', 'ABBR', 'CITE', 'Q', 'KBD', 'TIME', 'SECTION', 'ARTICLE', 'ASIDE', 'HEADER', 'FOOTER', 'DETAILS', 'SUMMARY']);
 const DROP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'LINK', 'META', 'BASE', 'SVG', 'MATH', 'CANVAS']);
+// A lazy-loaded picture's real address: src, unless it's a placeholder; else data-src and friends,
+// else the biggest srcset entry (also from a <picture>'s <source>).
+const LAZY_ATTRS = ['data-src', 'data-lazy-src', 'data-original', 'data-url', 'data-hi-res-src'];
+const fromSrcset = (v) => {
+  const parts = String(v || '').split(/,\s+(?=\S)/).map((x) => x.trim().split(/\s+/)).filter((x) => x[0]);
+  if (!parts.length) return '';
+  const size = (d) => parseFloat(d || '1') * (/x$/.test(d || '') ? 1000 : 1) || 0;
+  return parts.sort((a, b) => size(b[1]) - size(a[1]))[0][0];
+};
+function bestSrc(img, picture) {
+  const src = img.getAttribute('src') || '';
+  if (src && !/^data:/i.test(src) && !/\b(blank|spacer|placeholder|transparent|lazy)\b[^/]*\.(gif|png|svg)/i.test(src)) return src;
+  for (const a of LAZY_ATTRS) if (img.getAttribute(a)) return img.getAttribute(a);
+  const set = img.getAttribute('srcset') || img.getAttribute('data-srcset');
+  if (set) return fromSrcset(set);
+  const source = picture && picture.querySelector('source[srcset], source[data-srcset]');
+  return source ? fromSrcset(source.getAttribute('srcset') || source.getAttribute('data-srcset')) : '';
+}
+// Lines that are only an advert marker ("Advertisement", "Story continues below", ...).
+// Also The Age / SMH "gift article" and sharing prompts.
+const PROMO_LINE = /^(no gift articles left|you('|’)ve used all your gift articles[^]*|gift this article[^]*|you have \d+ gift articles? (left|remaining)[^]*|share this article[^]*|save articles? for later[^]*|add articles to your saved list[^]*|copy link|license this article|we're sorry, this feature is currently unavailable[^]*)\.?$/i;
+const AD_LINE = /^(advertisement|advertisment|advert|sponsored( content)?|ad|ads|story continues below( advertisement)?|article continues below( advertisement)?|continue reading below|scroll to continue( with content)?)\.?$/i;
+
+// A post that is just a picture (a comic, a photo of the day): no banner on top, no full-text fetch.
+export const pictureOnly = (html) => /<img\b/i.test(html || '') && String(html || '').replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim().length < 60;
+
 export function cleanArticle(html, base) {
   // Handlers come off as text first, so parsing doesn't log CSP reports (they would be blocked anyway).
   const pre = String(html || '').replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
   const doc = new DOMParser().parseFromString(`<div>${pre}</div>`, 'text/html');
   const root = doc.body.firstElementChild || doc.body;
+  // Pictures that only exist inside <noscript> (lazy loaders): keep them.
+  for (const ns of [...root.querySelectorAll('noscript')]) {
+    const inner = new DOMParser().parseFromString(`<div>${ns.textContent || ns.innerHTML}</div>`, 'text/html').body.firstElementChild;
+    const img = inner && inner.querySelector('img');
+    const prev = ns.previousElementSibling;
+    if (img && !(prev && prev.tagName === 'IMG' && bestSrc(prev))) ns.replaceWith(doc.importNode(img, true));
+  }
+  for (const img of [...root.querySelectorAll('img')]) { const b = bestSrc(img, img.closest('picture')); if (b) img.setAttribute('src', b); }
   const walk = (node) => {
     for (const el of [...node.children]) {
       const tag = el.tagName;
@@ -286,6 +320,25 @@ export function cleanArticle(html, base) {
     }
   };
   walk(root);
+  // Advert markers left as lines of their own.
+  for (const el of [...root.querySelectorAll('p,div,span,small,figcaption,h3,h4,h5,h6,section,aside')]) {
+    { const t = (el.textContent || '').trim(); if (el.isConnected && !el.querySelector('img') && (AD_LINE.test(t) || PROMO_LINE.test(t))) el.remove(); }
+  }
+  const tw = doc.createTreeWalker(root, 4);
+  const ads = [];
+  while (tw.nextNode()) { const t = tw.currentNode.nodeValue.trim(); if (AD_LINE.test(t) || PROMO_LINE.test(t)) ads.push(tw.currentNode); }
+  ads.forEach((n) => n.remove());
+  // The same picture twice in a row (placeholder + real copy): keep one.
+  const seen = new Set();
+  for (const img of [...root.querySelectorAll('img')]) { const k = img.getAttribute('src'); if (seen.has(k)) img.remove(); else seen.add(k); }
+  // A picture's title text is its caption (xkcd's hover text, for example).
+  for (const img of [...root.querySelectorAll('img[title]')]) {
+    const t = (img.getAttribute('title') || '').trim();
+    img.removeAttribute('title');
+    if (!t || img.closest('figure')) continue;
+    const fig = doc.createElement('figure'); const cap = doc.createElement('figcaption'); cap.textContent = t;
+    img.replaceWith(fig); fig.append(img, cap);
+  }
   // Headings shrink one step so the article's own title stays the biggest.
   for (const hh of [...root.querySelectorAll('h1,h2')]) { const n = doc.createElement('h3'); n.append(...hh.childNodes); hh.replaceWith(n); }
   return root.innerHTML;
@@ -344,23 +397,38 @@ export function mountFeeds(el, rest = '') {
   const srcEl = $('.fd-sources', wrap);
   const listEl = $('.fd-list', wrap);
   const readEl = $('.fd-reader', wrap);
-  const unreadOnly = () => pref('unreadOnly', true) && stream !== 'starred';
-  const key = () => `${stream}|${unreadOnly() ? 'u' : 'a'}|${pref('oldest', false) ? 'o' : 'n'}`;
+  // The filter (Starred / Unread / All) applies to every feed and folder, and to the counts in
+  // the feed list.
+  const starredOnly = () => pref('starredOnly', false) && stream !== 'starred';
+  const unreadOnly = () => pref('unreadOnly', true) && stream !== 'starred' && !starredOnly();
+  const showMode = () => (pref('starredOnly', false) ? 'starred' : pref('unreadOnly', true) ? 'unread' : 'all');
+  const key = () => `${stream}|${starredOnly() ? 's' : unreadOnly() ? 'u' : 'a'}|${pref('oldest', false) ? 'o' : 'n'}`;
 
   // ----- sources -----
   function drawSources() {
     const subs = feedsState.subs || cachedSubs();
     if (!subs) { srcEl.innerHTML = '<p class="muted fd-pad">Loading…</p>'; return; }
     const open = pref('openFolders', {});
+    // Counts follow the filter: unread (from the subscription list), starred or all (asked of Paws).
+    const mode = showMode();
+    const other = mode === 'unread' ? null : feedsState.counts[mode];
+    if (mode !== 'unread' && !other && !feedsState.countsLoading[mode]) {
+      feedsState.countsLoading[mode] = true;
+      api('GET', `/api/v1/feeds/counts?kind=${mode}`).then((r) => { feedsState.counts[mode] = r.counts || {}; feedsState.countsLoading[mode] = false; if (alive && !stream) drawSources(); }, () => { feedsState.countsLoading[mode] = false; });
+    }
+    const feedN = (f) => (mode === 'unread' ? f.unread : other ? other[f.id] || 0 : 0);
+    const folderN = (fo) => (mode === 'unread' ? fo.unread : subs.feeds.filter((f) => f.folder === fo.name).reduce((a, f) => a + feedN(f), 0));
+    const totalN = mode === 'unread' ? subs.unread : subs.feeds.reduce((a, f) => a + feedN(f), 0);
     const link = (s, label, n, icon = '', cls = '') => `<a class="fd-src${s === stream ? ' on' : ''} ${cls}" href="${listHash(s)}" data-stream="${esc(s)}">${icon}<span>${esc(label)}</span>${n ? `<small>${n}</small>` : ''}</a>`;
     const loose = subs.feeds.filter((f) => !f.folder);
+    const seg = PHONE() ? `<div class="fd-ptools fd-src-tools"><span></span><div class="fd-seg fd-float" role="group" aria-label="Show">${[['starred', 'Starred', ICON.star], ['unread', 'Unread', ICON.dot], ['all', 'Everything', ICON.lines]].map(([v, l, ic]) => `<button type="button" data-act="fd-show" data-show="${v}" aria-label="${l}" aria-pressed="${mode === v}"${mode === v ? ' class="on"' : ''}>${ic}</button>`).join('')}</div><span></span></div>` : '';
     srcEl.innerHTML = `<div class="fd-src-head"><h2>Feeds</h2><button type="button" class="icon-btn" data-act="fd-add" aria-label="Add a feed" title="Add a feed">${ICONS.plus}</button><button type="button" class="icon-btn" data-act="fd-more" aria-label="Feed options">${ICONS.dots}</button></div>
-      <nav class="fd-smart">${link('all', 'All unread', subs.unread, `<span class="fd-ic">${ICON.unread}</span>`)}${link('today', 'Today', 0, `<span class="fd-ic">${ICONS.calendar}</span>`)}${link('starred', 'Starred', 0, `<span class="fd-ic">${ICONS.star}</span>`)}</nav>
+      <nav class="fd-smart">${link(mode === 'starred' ? 'starred' : 'all', mode === 'starred' ? 'All starred' : mode === 'unread' ? 'All unread' : 'All articles', totalN, `<span class="fd-ic">${mode === 'starred' ? ICONS.star : ICON.unread}</span>`)}${link('today', 'Today', 0, `<span class="fd-ic">${ICONS.calendar}</span>`)}${link('starred', 'Starred', 0, `<span class="fd-ic">${ICONS.star}</span>`)}</nav>
       <nav class="fd-folders">${subs.folders.map((fo) => `<div class="fd-folder${open[fo.name] ? ' open' : ''}" data-folder="${esc(fo.name)}">
-        <div class="fd-folder-row"><button type="button" class="icon-btn tiny fd-twist" data-act="fd-twist" aria-label="Show feeds">${ICONS.chevron}</button>${link(`label/${fo.name}`, fo.name, fo.unread, '', 'fd-folder-link')}</div>
-        <div class="fd-folder-feeds">${subs.feeds.filter((f) => f.folder === fo.name).map((f) => link(f.id, f.title, f.unread, '', 'fd-feed')).join('')}</div></div>`).join('')}
-        ${loose.map((f) => link(f.id, f.title, f.unread, '', 'fd-feed fd-loose')).join('')}</nav>
-      ${subs.feeds.length ? '' : '<p class="muted fd-pad">No feeds yet. Add one with +.</p>'}`;
+        <div class="fd-folder-row"><button type="button" class="icon-btn tiny fd-twist" data-act="fd-twist" aria-label="Show feeds">${ICONS.chevron}</button>${link(`label/${fo.name}`, fo.name, folderN(fo), '', 'fd-folder-link')}</div>
+        <div class="fd-folder-feeds">${subs.feeds.filter((f) => f.folder === fo.name).map((f) => link(f.id, f.title, feedN(f), '', 'fd-feed')).join('')}</div></div>`).join('')}
+        ${loose.map((f) => link(f.id, f.title, feedN(f), '', 'fd-feed fd-loose')).join('')}</nav>
+      ${subs.feeds.length ? '' : '<p class="muted fd-pad">No feeds yet. Add one with +.</p>'}${seg}`;
   }
 
   // ----- timeline -----
@@ -400,15 +468,19 @@ export function mountFeeds(el, rest = '') {
   };
   const favicon = (it) => {
     let host = '';
-    try { host = new URL(it.site || it.url).origin; } catch { return '<span class="fd-fav"></span>'; }
-    return `<img class="fd-fav" alt="" loading="lazy" src="${esc(imgUrl(`${host}/favicon.ico`) || '')}">`;
+    try { host = new URL(it.site || it.url).origin; } catch { host = null; }
+    const fid = /^feed\/(\d+)$/.exec(it.feed || '');
+    const fallback = host ? imgUrl(`${host}/favicon.ico`) || '' : '';
+    // Paws' stored icon first (it finds icons sites declare in their pages); /favicon.ico if none.
+    if (fid) return `<img class="fd-fav" alt="" loading="lazy" src="/api/v1/feeds/icon/${fid[1]}" data-fb="${esc(fallback)}">`;
+    return host ? `<img class="fd-fav" alt="" loading="lazy" src="${esc(fallback)}">` : '<span class="fd-fav"></span>';
   };
   const phoneRow = (it) => `<a class="fd-row fd-prow${it.read ? ' read' : ''}" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(it.id)}" data-id="${esc(it.id)}">
     <span class="fd-pmeta">${favicon(it)}<span class="fd-pfeed">${esc(it.feedTitle)}</span>${it.starred ? `<span class="fd-star">${ICON.star}</span>` : it.read ? '' : '<span class="fd-unread-dot"></span>'}<time>${new Date(it.published).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</time></span>
     <b class="fd-row-title">${esc(it.title)}</b>${pref('previews', true) && it.snippet ? `<span class="fd-row-snip">${esc(it.snippet)}</span>` : ''}</a>`;
   function drawPhoneList() {
     const L = items();
-    const show = stream === 'starred' ? 'starred' : unreadOnly() ? 'unread' : 'all';
+    const show = stream === 'starred' ? 'starred' : showMode();
     const title = stream === 'all' ? (show === 'unread' ? 'Unread' : 'All articles') : STREAM_NAME(stream);
     const n = unreadCount();
     const sub = show === 'starred' ? (L ? `${L.items.length} starred` : '') : n == null ? '' : n === 0 ? 'No unread items' : `${n} unread item${n === 1 ? '' : 's'}`;
@@ -431,10 +503,13 @@ export function mountFeeds(el, rest = '') {
     bindSwipes();
   }
   function setShow(v) {
-    if (v === 'starred') { if (stream !== 'starred') location.hash = listHash('starred'); return; }
-    setPref('unreadOnly', v === 'unread');
-    if (stream === 'starred') { location.hash = '#/feeds'; return; }
-    drawList(); loadList();
+    setPref('starredOnly', v === 'starred');
+    if (v !== 'starred') setPref('unreadOnly', v === 'unread');
+    if (!stream) { drawSources(); return; }
+    if (stream === 'starred' && v !== 'starred') { location.hash = '#/feeds'; return; }
+    if (stream === 'all' && v === 'starred') { location.hash = listHash('starred'); return; }
+    // Switching back shows the list as it was (read articles included); no reload.
+    drawList(); if (!items()) loadList();
   }
 
   const rowHtml = (it) => `<a class="fd-row${it.read ? ' read' : ''}" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(it.id)}" data-id="${esc(it.id)}">
@@ -447,6 +522,7 @@ export function mountFeeds(el, rest = '') {
     const cur = feedsState.lists.get(k);
     const q = new URLSearchParams({ s: stream, n: '40' });
     if (unreadOnly()) q.set('unread', '1');
+    if (starredOnly()) q.set('starred', '1');
     if (pref('oldest', false)) q.set('oldest', '1');
     if (more && cur && cur.more) q.set('c', cur.more);
     try {
@@ -455,7 +531,16 @@ export function mountFeeds(el, rest = '') {
       for (const it of r.items) feedsState.byId.set(it.id, feedsState.byId.get(it.id) ? Object.assign(feedsState.byId.get(it.id), it) : it);
       const got = r.items.map((it) => feedsState.byId.get(it.id));
       // Items read in this session stay in the unread list until it is reloaded, like Reeder.
-      feedsState.lists.set(k, { items: more && cur ? cur.items.concat(got.filter((x) => !cur.items.includes(x))) : got, more: r.more });
+      let items = more && cur ? cur.items.concat(got.filter((x) => !cur.items.includes(x))) : got;
+      // A reload of the unread list keeps the articles read since it was opened (they'd vanish otherwise).
+      if (!more && cur && k.includes('|u|')) {
+        const kept = cur.items.filter((x) => x.read && !items.includes(x));
+        if (kept.length) {
+          const dir = pref('oldest', false) ? 1 : -1;
+          items = items.concat(kept).sort((a, b) => dir * (a.published - b.published));
+        }
+      }
+      feedsState.lists.set(k, { items, more: r.more });
       drawList();
       if (articleId && !readEl.dataset.shown) drawReader();
     } catch (err) {
@@ -509,7 +594,8 @@ export function mountFeeds(el, rest = '') {
   function drawPhoneReader(it, prev, next) {
     let body = cleanArticle(it.fullHtml || it.html, it.url);
     // The article's picture goes on top; the same picture further down is dropped.
-    const hero = it.image && imgUrl(it.image, it.url);
+    const solo = pictureOnly(it.html);
+    const hero = !solo && it.image && imgUrl(it.image, it.url);
     const showHero = !!hero;
     if (hero) {
       const tag = body.match(new RegExp(`<img[^>]*src="${esc(hero).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`));
@@ -517,7 +603,7 @@ export function mountFeeds(el, rest = '') {
     }
     readEl.innerHTML = `<div class="fd-rtop"><a class="fd-circ fd-float" href="${listHash(stream)}" aria-label="Back to the list">${ICON.back}</a>
         <div class="fd-pill fd-float"><button type="button" data-act="fd-size" aria-label="Text size"><span class="fd-aa">Aa</span></button>${it.url ? `<button type="button" data-act="fd-share" aria-label="Share">${ICON.share}</button>` : ''}</div></div>
-      <div class="fd-article fd-particle">
+      <div class="fd-article fd-particle${solo ? ' fd-solo' : ''}">
         <header class="fd-phead2">
           <p class="fd-pkick">${esc([it.feedTitle, it.author].filter(Boolean).join(' – '))}</p>
           <h1>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</h1>
@@ -538,7 +624,7 @@ export function mountFeeds(el, rest = '') {
   // Full article text: the feed's copy shows at once; the full text from the original page
   // (fetched by Paws, kept there) replaces it when it arrives. The next article is fetched ahead.
   function loadFull(it) {
-    if (!it || !it.url || it.fullHtml !== undefined || !pref('fullText', true)) return;
+    if (!it || !it.url || it.fullHtml !== undefined || !pref('fullText', true) || pictureOnly(it.html)) return;
     it.fullHtml = null;
     api('POST', `/api/v1/feeds/item/${encodeURIComponent(it.id)}/full`, {}).then((r) => {
       it.fullHtml = r && r.html ? r.html : false;
@@ -664,7 +750,33 @@ export function mountFeeds(el, rest = '') {
     for (const r of $$('.fd-row', listEl)) io.observe(r);
   }
 
+  // Tap a picture in an article: it opens on its own with its caption. Tap it, or swipe right,
+  // to go back to the article.
+  function openPicture(img) {
+    const fig = img.closest('figure');
+    const cap = (fig && fig.querySelector('figcaption') && fig.querySelector('figcaption').textContent.trim()) || img.getAttribute('alt') || '';
+    const box = document.createElement('div');
+    box.className = 'fd-lightbox';
+    box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Picture');
+    box.innerHTML = `<img alt="${esc(img.getAttribute('alt') || '')}" src="${esc(img.currentSrc || img.src)}">${cap ? `<p>${esc(cap)}</p>` : ''}`;
+    let sx = null, sy = 0;
+    const close = () => { box.remove(); document.removeEventListener('keydown', onEsc, true); };
+    const onEsc = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } };
+    box.addEventListener('click', close);
+    box.addEventListener('touchstart', (ev) => { ev.stopPropagation(); sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; }, { passive: true });
+    box.addEventListener('touchmove', (ev) => ev.stopPropagation(), { passive: true });
+    box.addEventListener('touchend', (ev) => {
+      ev.stopPropagation();
+      const t = ev.changedTouches[0];
+      if (sx != null && t.clientX - sx > 60 && Math.abs(t.clientY - sy) < 80) { ev.preventDefault(); close(); }
+      sx = null;
+    });
+    document.addEventListener('keydown', onEsc, true);
+    document.body.append(box);
+  }
   const onClick = (e) => {
+    const pic = e.target.closest('.fd-body img, img.fd-hero');
+    if (pic && !e.target.closest('a')) { e.preventDefault(); openPicture(pic); return; }
     const a = e.target.closest('[data-act]');
     if (!a) {
       const row = e.target.closest('.fd-row');
@@ -676,7 +788,7 @@ export function mountFeeds(el, rest = '') {
       case 'fd-add': e.preventDefault(); addFeed(); break;
       case 'fd-more': e.preventDefault(); optionsMenu(a); break;
       case 'fd-twist': { e.preventDefault(); const f = a.closest('.fd-folder'); f.classList.toggle('open'); const o = pref('openFolders', {}); o[f.dataset.folder] = f.classList.contains('open'); setPref('openFolders', o); break; }
-      case 'fd-unread': e.preventDefault(); setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); loadList(); break;
+      case 'fd-unread': e.preventDefault(); setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); if (!items()) loadList(); break;
       case 'fd-markall': e.preventDefault(); markAll(); break;
       case 'fd-show': e.preventDefault(); setShow(a.dataset.show); break;
       case 'fd-search': { e.preventDefault(); const open = listEl.dataset.search !== '1'; listEl.dataset.search = open ? '1' : ''; if (!open) query = ''; drawList(); if (open) $('.fd-psearch input', listEl).focus(); break; }
@@ -717,7 +829,7 @@ export function mountFeeds(el, rest = '') {
     else if (k === 's' && it) setStar(it, !it.starred);
     else if (k === 'v' && it && it.url) window.open(it.url, '_blank', 'noopener');
     else if (k === 'a' && e.shiftKey === false && stream) markAll();
-    else if (k === 'u' && stream !== 'starred') { setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); loadList(); }
+    else if (k === 'u' && stream !== 'starred') { setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); if (!items()) loadList(); }
     else if (k === 'r') { feedsState.lists.clear(); loadSubs(true).then(drawSources, () => {}); loadList(); }
   };
   const onChange = () => { if (!alive) return; drawSources(); if (stream) drawList(); if (articleId) { const it = feedsState.byId.get(articleId); const r = $('[data-act="fd-read"]', readEl); if (it && r) r.innerHTML = it.read ? ICON.read : ICON.unread; const s = $('[data-act="fd-star"]', readEl); if (it && s) s.classList.toggle('fd-on', it.starred); } watchScroll(); };
@@ -752,7 +864,11 @@ export function mountFeeds(el, rest = '') {
   el.addEventListener('touchend', onEdgeEnd);
   el.addEventListener('touchcancel', onEdgeEnd);
   // Sites with no favicon, pictures that won't load: hide them.
-  const onImgError = (e) => { const c = e.target.classList; if (c && (c.contains('fd-fav') || c.contains('fd-hero'))) e.target.style.display = 'none'; };
+  const onImgError = (e) => {
+    const t = e.target; const c = t.classList;
+    if (c && c.contains('fd-fav') && t.dataset.fb) { const fb = t.dataset.fb; delete t.dataset.fb; t.src = fb; return; }
+    if (c && (c.contains('fd-fav') || c.contains('fd-hero'))) t.style.display = 'none';
+  };
   el.addEventListener('error', onImgError, true);
   el.addEventListener('click', onClick);
   el.addEventListener('contextmenu', onContext);
@@ -769,7 +885,7 @@ export function mountFeeds(el, rest = '') {
   drawReader();
   loadSubs(!feedsState.subs).then(() => { if (alive) drawSources(); }, (err) => { if (alive && !feedsState.subs && !cachedSubs()) srcEl.innerHTML = errorBox(err, 'Feeds'); if (alive && err && err.code === 'not_set_up') listEl.innerHTML = errorBox(err, 'Feeds'); });
   if (stream && !items()) loadList(); else { watchScroll(); }
-  return () => { if (depth === 'list') feedsState.scroll.set(key(), listEl.scrollTop); alive = false; if (io) io.disconnect(); document.removeEventListener('keydown', onKey); document.removeEventListener('dogear:feeds', onChange); el.removeEventListener('click', onClick); el.removeEventListener('contextmenu', onContext); el.removeEventListener('error', onImgError, true); };
+  return () => { document.querySelectorAll('.fd-lightbox').forEach((x) => x.remove()); if (depth === 'list') feedsState.scroll.set(key(), listEl.scrollTop); alive = false; if (io) io.disconnect(); document.removeEventListener('keydown', onKey); document.removeEventListener('dogear:feeds', onChange); el.removeEventListener('click', onClick); el.removeEventListener('contextmenu', onContext); el.removeEventListener('error', onImgError, true); };
 }
 
 // ======================================================================

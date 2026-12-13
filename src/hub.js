@@ -180,6 +180,7 @@ export const hubRoutes = {
     if (!s) return error(400, 'bad_request', 'Unknown stream');
     const qs = new URLSearchParams({ output: 'json', n: String(Math.min(Math.max(+q.get('n') || 40, 1), 100)) });
     if (q.get('unread') === '1') qs.append('xt', `${R}read`);
+    if (q.get('starred') === '1') qs.append('it', `${R}starred`);
     if (q.get('s') === 'today') qs.set('ot', String(melbourneMidnightSec()));
     if (q.get('oldest') === '1') qs.set('r', 'o');
     if (/^o\d+$/.test(q.get('c') || '')) qs.set('c', q.get('c'));
@@ -276,6 +277,25 @@ export const hubRoutes = {
   },
   // Pictures in articles, fetched here so the page's CSP can stay img-src 'self'
   // and feed sites don't see where they are read.
+  // Per-feed counts for the feed list's Starred and All filters (unread counts come with subs).
+  'GET /api/v1/feeds/counts': async (req, env, ctx, p, url) => {
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
+    const kind = url.searchParams.get('kind') === 'all' ? 'all' : 'starred';
+    let res;
+    try { res = await env.PAWS.fetch(new Request(`https://paws.internal/counts?kind=${kind}`)); } catch (e) { return pawsFail(e); }
+    if (!res.ok) return error(502, 'paws_failed', 'Paws could not count the articles');
+    return json(await res.json());
+  },
+
+  // A feed's site icon as Paws keeps it (real favicons, re-checked weekly).
+  'GET /api/v1/feeds/icon/:id': async (req, env, ctx, { id }) => {
+    if (!env.PAWS || !/^\d{1,12}$/.test(id)) return error(404, 'not_found', 'No icon');
+    let res;
+    try { res = await env.PAWS.fetch(new Request(`https://paws.internal/icons/${id}`)); } catch { return error(502, 'unreachable', 'Paws is not answering'); }
+    const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+    if (!res.ok || !/^image\//i.test(type)) return error(404, 'not_found', 'No icon');
+    return new Response(res.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
+  },
   'GET /api/v1/feeds/img': async (req, env, ctx, p, url) => {
     const u = url.searchParams.get('u') || '';
     if (!/^https?:\/\/[^\s/]+\/\S*$/i.test(u) || u.length > 2000) return error(400, 'bad_request', 'Bad picture address');

@@ -22,7 +22,7 @@ export function fakePaws() {
     const f = FEEDS[i % FEEDS.length];
     const pic = i % 3 !== 2;
     return { id: 100 + i, feed: f, title: t, published: now - (i * 2.3 + 0.2) * H, read: i > 10, starred: i === 1 || i === 6, author: ['Sam Lee', 'Ana Ruiz', '', 'J. Gruber'][i % 4],
-      html: `<p>${t}. This is the opening paragraph of the article, with enough words to give a preview in the list and to show how the reader lays out text.</p>${pic ? `<figure><img src="https://images.example.com/photo-${i}.jpg" width="1200" height="800"><figcaption>A picture for the story.</figcaption></figure>` : ''}<h2>A heading inside</h2><p>More text with <a href="https://example.com/link">a link</a>, <b>bold</b> and <code>code</code>.</p><blockquote>A quote from someone.</blockquote><script>alert(1)</script><img src="https://t.example.com/pixel.gif" width="1" height="1"><p onclick="alert(1)">Last paragraph.</p>` };
+      html: i === 0 ? '<img src="https://imgs.example.com/comics/sticks.png" title="The caption under the comic, as its hover text." alt="Sticks">' : `<p>${t}. This is the opening paragraph of the article, with enough words to give a preview in the list and to show how the reader lays out text.</p>${pic ? `<figure><img src="https://images.example.com/photo-${i}.jpg" width="1200" height="800"><figcaption>A picture for the story.</figcaption></figure>` : ''}<h2>A heading inside</h2><p>More text with <a href="https://example.com/link">a link</a>, <b>bold</b> and <code>code</code>.</p><blockquote>A quote from someone.</blockquote><script>alert(1)</script><img src="https://t.example.com/pixel.gif" width="1" height="1"><p onclick="alert(1)">Last paragraph.</p>` };
   });
   const j = (d) => new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json' } });
   const label = (f) => (f.folder ? [`user/-/label/${f.folder}`] : []);
@@ -38,6 +38,13 @@ export function fakePaws() {
     async fetch(req) {
       const u = new URL(req.url);
       const p = req.method === 'POST' ? new URLSearchParams(await req.text()) : u.searchParams;
+      if (u.pathname === '/counts') {
+        const kind = u.searchParams.get('kind');
+        const counts = {};
+        for (const e of items) if (kind === 'all' || e.starred) counts[`feed/${e.feed.id}`] = (counts[`feed/${e.feed.id}`] || 0) + 1;
+        return j({ counts });
+      }
+      if (u.pathname.startsWith('/icons/')) return new Response('No icon', { status: 404 });
       const api = u.pathname.replace('/api/greader', '').replace('/reader/api/0', '');
       if (api === '/subscription/list') return j({ subscriptions: FEEDS.map((f) => ({ id: `feed/${f.id}`, title: f.title, url: f.url, htmlUrl: f.site, categories: f.folder ? [{ id: `user/-/label/${f.folder}`, label: f.folder }] : [] })) });
       if (api === '/tag/list') return j({ tags: [{ id: `${R}starred` }, { id: 'user/-/label/Tech', type: 'folder' }, { id: 'user/-/label/Food', type: 'folder' }] });
@@ -52,6 +59,7 @@ export function fakePaws() {
         const s = decodeURIComponent(api.slice('/stream/contents/'.length));
         let list = items.filter((e) => (s === `${R}starred` ? e.starred : s.startsWith('feed/') ? `feed/${e.feed.id}` === s : s.startsWith('user/-/label/') ? e.feed.folder === s.slice(13) : true));
         if (p.getAll('xt').includes(`${R}read`)) list = list.filter((e) => !e.read);
+        if (p.getAll('it').includes(`${R}starred`)) list = list.filter((e) => e.starred);
         if (p.get('ot')) list = list.filter((e) => e.published >= +p.get('ot') * 1000);
         list.sort((a, b) => (p.get('r') === 'o' ? a.published - b.published : b.published - a.published));
         const n = +p.get('n') || 20, skip = +(/^o(\d+)$/.exec(p.get('c') || '') || [0, 0])[1];
