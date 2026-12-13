@@ -3,6 +3,7 @@
 // which reads Kennel, Paws and Chow over service bindings.
 import { esc } from '/share/render.js';
 import { api } from './store.js';
+import * as fcache from './feedcache.js';
 import { $, $$, h, menu, toast, confirmDialog, promptDialog, ICONS, relTime } from './ui.js';
 
 const PHONE = () => window.matchMedia('(max-width: 800px)').matches;
@@ -362,12 +363,12 @@ function adjustCounts(item, delta) {
 
 export async function setRead(item, read) {
   if (item.read === read) return;
-  item.read = read; adjustCounts(item, read ? -1 : 1);
+  item.read = read; adjustCounts(item, read ? -1 : 1); fcache.saveState(item);
   document.dispatchEvent(new CustomEvent('dogear:feeds'));
   try { await api('POST', '/api/v1/feeds/mark', { ids: [item.id], read }); } catch (err) { item.read = !read; adjustCounts(item, read ? 1 : -1); document.dispatchEvent(new CustomEvent('dogear:feeds')); fail(err); }
 }
 async function setStar(item, starred) {
-  item.starred = starred;
+  item.starred = starred; fcache.saveState(item);
   // Starred lists loaded earlier are out of date now: load them again next time they show.
   for (const k of [...feedsState.lists.keys()]) if (k.startsWith('starred|') || k.includes('|s|')) feedsState.lists.delete(k);
   document.dispatchEvent(new CustomEvent('dogear:feeds'));
@@ -583,11 +584,22 @@ export function mountFeeds(el, rest = '') {
         }
       }
       feedsState.lists.set(k, { items, more: r.more });
+      fcache.saveList(k, items, r.more).then(() => { if (!more) fetchAhead(items); });
       drawList();
       // A short list (or a tall screen): keep filling until it scrolls.
       if (r.more) setTimeout(nearEnd, 0);
       if (articleId && !readEl.dataset.shown) drawReader();
     } catch (err) {
+      // No signal: show the copy saved on this device, if there is one.
+      const saved = !more && !cur ? await fcache.loadList(k).catch(() => null) : null;
+      if (alive && saved && saved.items.length) {
+        for (const it of saved.items) if (!feedsState.byId.has(it.id)) feedsState.byId.set(it.id, it);
+        feedsState.lists.set(k, { items: saved.items.map((it) => feedsState.byId.get(it.id)), more: null, offline: true });
+        drawList();
+        if (articleId && !readEl.dataset.shown) drawReader();
+        toast(`Offline: showing articles saved on this device`);
+        return;
+      }
       if (alive) $('.fd-items', listEl) ? ($('.fd-items', listEl).innerHTML = errorBox(err, 'Feeds')) : (listEl.innerHTML = errorBox(err, 'Feeds'));
     }
   }
@@ -606,7 +618,7 @@ export function mountFeeds(el, rest = '') {
       readEl.innerHTML = '<p class="muted fd-pad">Loading…</p>';
       // Not in the list being shown (already read, or opened from Home): fetch it on its own.
       if (!fetching) {
-        fetching = api('GET', `/api/v1/feeds/item/${encodeURIComponent(articleId)}`).then((r) => { if (!alive) return; feedsState.byId.set(r.item.id, r.item); drawReader(); }, (err) => { if (alive) readEl.innerHTML = errorBox(err, 'This article'); });
+        fetching = api('GET', `/api/v1/feeds/item/${encodeURIComponent(articleId)}`).then((r) => { if (!alive) return; feedsState.byId.set(r.item.id, r.item); drawReader(); }, (err) => fcache.getItem(articleId).then((x) => { if (!alive) return; if (x) { feedsState.byId.set(x.id, { ...x.item, fullHtml: x.fullHtml || undefined }); drawReader(); } else readEl.innerHTML = errorBox(err, 'This article'); }));
       }
       return;
     }
@@ -670,15 +682,46 @@ export function mountFeeds(el, rest = '') {
   function loadFull(it) {
     if (!it || !it.url || it.fullHtml !== undefined || !pref('fullText', true) || pictureOnly(it.html)) return;
     it.fullHtml = null;
-    api('POST', `/api/v1/feeds/item/${encodeURIComponent(it.id)}/full`, {}).then((r) => {
-      it.fullHtml = r && r.html ? r.html : false;
+    const show = () => {
       if (!alive || !it.fullHtml || articleId !== it.id) return;
       const body = $('.fd-body', readEl);
       if (!body) return;
       body.innerHTML = cleanArticle(it.fullHtml, it.url);
       const hero = $('.fd-hero', readEl);
       if (hero) for (const img of body.querySelectorAll('img')) if (img.getAttribute('src') === hero.getAttribute('src')) img.remove();
+    };
+    // Saved on this device already (read before, or fetched ahead): no need to ask Paws.
+    fcache.getItem(it.id).then((x) => {
+      if (x && x.fullHtml) { it.fullHtml = x.fullHtml; show(); return; }
+      fetchFull(it, show);
+    }, () => fetchFull(it, show));
+  }
+  function fetchFull(it, show) {
+    api('POST', `/api/v1/feeds/item/${encodeURIComponent(it.id)}/full`, {}).then((r) => {
+      it.fullHtml = r && r.html ? r.html : false;
+      if (it.fullHtml) fcache.saveFull(it.id, it.fullHtml);
+      show();
     }, () => { it.fullHtml = false; });
+  }
+  // Full text for the newest unread articles is fetched ahead, a few at a time, so they can be
+  // read offline. Paws allows 10 full-text fetches a minute (opening articles shares that), so
+  // this takes at most 6, one every 10 seconds.
+  let aheadRunning = false;
+  async function fetchAhead(list) {
+    if (aheadRunning || !pref('fullText', true) || !navigator.onLine) return;
+    aheadRunning = true;
+    try {
+      const want = list.filter((it) => !it.read && it.url && !pictureOnly(it.html)).slice(0, 25);
+      const ids = (await fcache.missingFull(want.map((it) => it.id))).slice(0, 6);
+      for (const id of ids) {
+        if (!alive || !navigator.onLine) break;
+        const it = feedsState.byId.get(id);
+        if (!it || it.fullHtml) continue;
+        const r = await api('POST', `/api/v1/feeds/item/${encodeURIComponent(id)}/full`, {}).catch(() => null);
+        if (r && r.html) { it.fullHtml = r.html; await fcache.saveFull(id, r.html); }
+        await new Promise((res) => setTimeout(res, 10000));
+      }
+    } finally { aheadRunning = false; }
   }
 
   // ----- actions -----
@@ -734,6 +777,9 @@ export function mountFeeds(el, rest = '') {
       { label: 'Mark read while scrolling', checked: pref('markOnScroll', false), onClick: () => setPref('markOnScroll', !pref('markOnScroll', false)) },
       { label: 'Show previews', checked: pref('previews', true), onClick: () => { setPref('previews', !pref('previews', true)); drawList(); } },
       { label: 'Show pictures', checked: pref('thumbs', true), onClick: () => { setPref('thumbs', !pref('thumbs', true)); drawList(); } },
+      { heading: 'Saved for offline reading' },
+      ...fcache.KEEP_CHOICES.map((n) => ({ label: `Keep ${n} days`, checked: fcache.keepDays() === n, onClick: () => { fcache.setKeepDays(n); toast(`Articles are kept on this device for ${n} days`); } })),
+      { label: 'Clear saved articles', icon: ICONS.trash, onClick: async () => { const n = await fcache.clearAll(); toast(n ? `Cleared ${n} saved article${n === 1 ? '' : 's'}` : 'Nothing saved yet'); } },
       '-',
       { label: 'Refresh feeds and counts', icon: ICONS.history, onClick: async () => { feedsState.lists.clear(); await loadSubs(true).catch(fail); drawSources(); loadList(); } },
       { label: 'Open Paws', icon: ICONS.open, onClick: () => window.open('https://paws.adrianlam.com/', '_blank', 'noopener') },
@@ -1008,6 +1054,7 @@ export function mountFeeds(el, rest = '') {
   document.addEventListener('keydown', onKey);
   document.addEventListener('dogear:feeds', onChange);
 
+  fcache.prune();
   drawSources();
   if (stream) drawList();
   // Back from an article: the list opens where it was (kept in memory, no wait).
