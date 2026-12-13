@@ -830,6 +830,51 @@ html[data-shell="ios"] .de-pagebar.hb-pagebar { display: none; }
 }
 html[data-shell="ios"] .fd-sources, html[data-shell="ios"] .fd-row, html[data-shell="ios"] .fd-list-head, html[data-shell="ios"] .fd-reader-bar { background: var(--ios-bg); }
 
+/* Feeds on a phone, Reeder style: round floating buttons, day headings, a floating bar. */
+.fd-circ { flex: 0 0 auto; display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--mini-line); background: var(--mini-surface, var(--mini-bg)); color: var(--mini-text); cursor: pointer; padding: 0; text-decoration: none; }
+.fd-circ svg, .fd-pill svg, .fd-seg svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fd-float { box-shadow: 0 4px 18px rgba(0, 0, 0, .14); background: color-mix(in srgb, var(--mini-surface, var(--mini-bg)) 88%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.fd-pill { display: inline-flex; align-items: center; gap: 2px; padding: 3px 6px; border-radius: 26px; border: 1px solid var(--mini-line); }
+.fd-pill > button, .fd-pill > a { display: inline-grid; place-items: center; min-width: 46px; height: 40px; border: 0; border-radius: 20px; background: none; color: var(--mini-text); cursor: pointer; padding: 0 6px; text-decoration: none; }
+.fd-pill > button:disabled { opacity: .35; }
+.fd-pill .fd-on svg { fill: #e0a100; stroke: #e0a100; }
+.fd-aa { font-size: 19px; font-weight: 500; }
+@media (max-width: 800px) {
+  .fd-list, .fd-reader { position: relative; overflow: auto; }
+  .fd-phead { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: color-mix(in srgb, var(--mini-bg) 86%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .fd-ptitle { flex: 1; min-width: 0; text-align: center; display: grid; line-height: 1.2; }
+  .fd-ptitle b { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fd-ptitle small { color: var(--mini-muted); font-size: 13px; }
+  .fd-psearch { padding: 0 14px 8px; }
+  .fd-psearch input { width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--mini-line); background: var(--mini-surface-2, var(--hover)); color: var(--mini-text); font: inherit; font-size: 16px; }
+  .fd-day { position: sticky; top: 60px; z-index: 2; margin: 0; padding: 10px 16px 6px; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--mini-muted); background: color-mix(in srgb, var(--mini-bg) 86%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .fd-row.fd-prow { display: grid; gap: 3px; padding: 12px 16px 13px; border-bottom: 0; box-shadow: inset 0 -1px 0 var(--mini-line); }
+  .fd-pmeta { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; color: var(--mini-muted); text-transform: uppercase; letter-spacing: .02em; }
+  .fd-fav { flex: 0 0 18px; width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+  .fd-pfeed { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fd-pmeta .fd-unread-dot { width: 7px; height: 7px; background: var(--mini-text); }
+  .fd-pmeta .fd-star svg { width: 12px; height: 12px; fill: #e0a100; stroke: #e0a100; }
+  .fd-pmeta time { flex: 0 0 auto; text-transform: none; }
+  .fd-prow .fd-row-title { font-size: 17px; line-height: 1.28; font-weight: 600; }
+  .fd-prow .fd-row-snip { font-size: 15px; -webkit-line-clamp: 1; }
+  .fd-prow.read .fd-row-title { font-weight: 600; }
+  .fd-list .fd-items { padding-bottom: 96px; }
+  .fd-ptools, .fd-rtools { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 16px; margin-top: -70px; pointer-events: none; }
+  .fd-ptools > *, .fd-rtools > * { pointer-events: auto; }
+  .fd-ptools .fd-circ { width: 52px; height: 52px; }
+  .fd-seg { display: inline-flex; gap: 2px; padding: 4px; border-radius: 30px; border: 1px solid var(--mini-line); }
+  .fd-seg button { display: inline-grid; place-items: center; width: 58px; height: 44px; border: 0; border-radius: 22px; background: none; color: var(--mini-text); cursor: pointer; }
+  .fd-seg button.on { background: var(--mini-text); color: var(--mini-bg); }
+  .fd-seg button.on svg { stroke: var(--mini-bg); }
+  .fd-rtop { position: sticky; top: 0; z-index: 3; display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; pointer-events: none; }
+  .fd-rtop > * { pointer-events: auto; }
+  .fd-particle { padding-top: 8px; padding-bottom: 110px; }
+  .fd-hero { display: block; width: calc(100% + 2 * clamp(16px, 4vw, 36px)); max-width: none; margin: 14px calc(-1 * clamp(16px, 4vw, 36px)) 18px; height: auto; max-height: 60vh; object-fit: cover; }
+}
+html[data-shell="ios"] .fd-list, html[data-shell="ios"] .fd-reader, html[data-shell="ios"] .fd-day, html[data-shell="ios"] .fd-phead { background-color: var(--ios-bg); }
+html[data-shell="ios"] .fd-day, html[data-shell="ios"] .fd-phead { background: color-mix(in srgb, var(--ios-bg) 86%, transparent); }
+html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
+
 /* Shopping */
 .sh-wrap { overflow: auto; padding: 16px clamp(14px, 3vw, 28px) 40px; max-width: 640px; width: 100%; margin: 0 auto; box-sizing: border-box; }
 .sh-head { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }

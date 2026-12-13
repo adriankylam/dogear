@@ -264,7 +264,7 @@ export const hubRoutes = {
     try { res = await fetch(u, { headers: { accept: 'image/*' }, redirect: 'follow', cf: { cacheTtl: 86400, cacheEverything: true } }); }
     catch { return error(502, 'unreachable', 'Picture could not be fetched'); }
     const type = (res.headers.get('content-type') || '').split(';')[0].trim();
-    if (!res.ok || !/^image\/(png|jpe?g|gif|webp|avif|svg\+xml)$/i.test(type)) return error(404, 'not_found', 'Not a picture');
+    if (!res.ok || !/^image\/(png|jpe?g|gif|webp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon)$/i.test(type)) return error(404, 'not_found', 'Not a picture');
     const len = +res.headers.get('content-length') || 0;
     if (len > 8 * 1024 * 1024) return error(413, 'too_large', 'Picture too large');
     return new Response(res.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });

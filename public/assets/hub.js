@@ -22,6 +22,15 @@ const ICON = {
   down: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
   text: '<svg viewBox="0 0 24 24"><path d="M4 18 9 6l5 12M5.8 14h6.4M15 18l3-7 3 7M15.8 16h4.4"/></svg>',
   checkAll: '<svg viewBox="0 0 24 24"><path d="m3 12.5 4 4L15 8.5M10.5 16.5l1 1L21 8"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.2 2.6 2.6 4.9-5.2"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>',
+  dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="currentColor" stroke="none"/></svg>',
+  ring: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg>',
+  lines: '<svg viewBox="0 0 24 24"><path d="M4.5 8h15M4.5 12h15M4.5 16h15"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z"/></svg>',
+  page: '<svg viewBox="0 0 24 24"><rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9 8h6M9 11.5h6M9 15h4"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><path d="M12 3.5v11M8 7l4-3.5L16 7M7 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1"/></svg>',
 };
 export { ICON as HUB_ICONS };
 
@@ -122,6 +131,7 @@ export function mountHome(el, { tasksCard } = {}) {
 // Feeds (Paws), Reeder-style: sources, timeline, reader
 // ======================================================================
 const feedsState = { subs: null, lists: new Map(), byId: new Map() };
+const EDGE = 28; // px from the left edge where a swipe means back (phone)
 const STREAM_NAME = (s) => {
   if (s === 'all') return 'All unread';
   if (s === 'today') return 'Today';
@@ -214,11 +224,16 @@ async function markMany(items, read) {
 }
 
 export function mountFeeds(el, rest = '') {
-  // rest: '' | 's/<stream>' | 's/<stream>/a/<id>'
+  // rest: '' (the main feed: unread) | 'sources' (feeds and folders, phone) | 's/<stream>' | 's/<stream>/a/<id>'
+  // On a phone the Feeds tab opens on the main feed. Swiping in from the left edge goes back:
+  // article -> its list, list -> feeds and folders.
   const m = /^s\/([^/]+)(?:\/a\/(\d+))?$/.exec(rest) || [];
-  const stream = m[1] ? decodeURIComponent(m[1]) : (PHONE() ? null : 'all');
+  const sourcesOnly = rest === 'sources' && PHONE();
+  const stream = m[1] ? decodeURIComponent(m[1]) : sourcesOnly ? null : 'all';
   const articleId = m[2] || null;
-  const depth = articleId ? 'reader' : stream && (m[1] || !PHONE()) ? 'list' : 'sources';
+  const depth = articleId ? 'reader' : stream ? 'list' : 'sources';
+  const listHash = (s) => (s === 'all' ? '#/feeds' : `#/feeds/s/${encodeURIComponent(s)}`);
+  let query = '';
   let alive = true;
   let fetching = null;
   el.innerHTML = `${pageBar('📰 Feeds')}<div class="fd-wrap" data-depth="${depth}" data-size="${pref('size', 'm')}">
@@ -235,7 +250,7 @@ export function mountFeeds(el, rest = '') {
     const subs = feedsState.subs || cachedSubs();
     if (!subs) { srcEl.innerHTML = '<p class="muted fd-pad">Loading…</p>'; return; }
     const open = pref('openFolders', {});
-    const link = (s, label, n, icon = '', cls = '') => `<a class="fd-src${s === stream ? ' on' : ''} ${cls}" href="#/feeds/s/${encodeURIComponent(s)}" data-stream="${esc(s)}">${icon}<span>${esc(label)}</span>${n ? `<small>${n}</small>` : ''}</a>`;
+    const link = (s, label, n, icon = '', cls = '') => `<a class="fd-src${s === stream ? ' on' : ''} ${cls}" href="${listHash(s)}" data-stream="${esc(s)}">${icon}<span>${esc(label)}</span>${n ? `<small>${n}</small>` : ''}</a>`;
     const loose = subs.feeds.filter((f) => !f.folder);
     srcEl.innerHTML = `<div class="fd-src-head"><h2>Feeds</h2><button type="button" class="icon-btn" data-act="fd-add" aria-label="Add a feed" title="Add a feed">${ICONS.plus}</button><button type="button" class="icon-btn" data-act="fd-more" aria-label="Feed options">${ICONS.dots}</button></div>
       <nav class="fd-smart">${link('all', 'All unread', subs.unread, `<span class="fd-ic">${ICON.unread}</span>`)}${link('today', 'Today', 0, `<span class="fd-ic">${ICONS.calendar}</span>`)}${link('starred', 'Starred', 0, `<span class="fd-ic">${ICONS.star}</span>`)}</nav>
@@ -250,6 +265,7 @@ export function mountFeeds(el, rest = '') {
   function items() { return feedsState.lists.get(key()) || null; }
   function drawList() {
     if (!stream) return;
+    if (PHONE()) { drawPhoneList(); return; }
     const L = items();
     const name = STREAM_NAME(stream);
     listEl.innerHTML = `<div class="fd-list-head">${PHONE() ? `<a class="icon-btn" href="#/feeds" aria-label="All feeds">${ICONS.back}</a>` : ''}<h2>${esc(name)}</h2>
@@ -261,6 +277,64 @@ export function mountFeeds(el, rest = '') {
     if (on) { on.classList.add('on'); if (!PHONE()) on.scrollIntoView({ block: 'nearest' }); }
     bindSwipes();
   }
+  // Phone: the main feed, Reeder style. A round back button (feeds and folders), the title with
+  // its unread count, search; articles grouped by day; a floating bar to mark all read and to
+  // switch between starred, unread and everything.
+  function unreadCount() {
+    const subs = feedsState.subs || cachedSubs();
+    if (!subs) return null;
+    if (stream === 'all' || stream === 'today') return subs.unread;
+    if (stream.startsWith('label/')) { const fo = subs.folders.find((x) => x.name === stream.slice(6)); return fo ? fo.unread : null; }
+    const f = subs.feeds.find((x) => x.id === stream);
+    return f ? f.unread : null;
+  }
+  const dayLabel = (t) => {
+    const d = new Date(t); const now = new Date();
+    const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((start(now) - start(d)) / 86400e3);
+    if (days === 0) return 'Today';
+    if (days === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, days < 7 ? { weekday: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+  const favicon = (it) => {
+    let host = '';
+    try { host = new URL(it.site || it.url).origin; } catch { return '<span class="fd-fav"></span>'; }
+    return `<img class="fd-fav" alt="" loading="lazy" src="${esc(imgUrl(`${host}/favicon.ico`) || '')}">`;
+  };
+  const phoneRow = (it) => `<a class="fd-row fd-prow${it.read ? ' read' : ''}" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(it.id)}" data-id="${esc(it.id)}">
+    <span class="fd-pmeta">${favicon(it)}<span class="fd-pfeed">${esc(it.feedTitle)}</span>${it.starred ? `<span class="fd-star">${ICON.star}</span>` : it.read ? '' : '<span class="fd-unread-dot"></span>'}<time>${new Date(it.published).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</time></span>
+    <b class="fd-row-title">${esc(it.title)}</b>${pref('previews', true) && it.snippet ? `<span class="fd-row-snip">${esc(it.snippet)}</span>` : ''}</a>`;
+  function drawPhoneList() {
+    const L = items();
+    const show = stream === 'starred' ? 'starred' : unreadOnly() ? 'unread' : 'all';
+    const title = stream === 'all' ? (show === 'unread' ? 'Unread' : 'All articles') : STREAM_NAME(stream);
+    const n = unreadCount();
+    const sub = show === 'starred' ? (L ? `${L.items.length} starred` : '') : n == null ? '' : n === 0 ? 'No unread items' : `${n} unread item${n === 1 ? '' : 's'}`;
+    const q = query.trim().toLowerCase();
+    const list = L ? L.items.filter((it) => !q || `${it.title} ${it.snippet || ''} ${it.feedTitle}`.toLowerCase().includes(q)) : [];
+    let last = '';
+    const rows = list.map((it) => { const d = dayLabel(it.published); const head = d !== last ? `<h3 class="fd-day">${esc(d)}</h3>` : ''; last = d; return head + phoneRow(it); }).join('');
+    const searchOpen = listEl.dataset.search === '1';
+    const keepScroll = listEl.scrollTop;
+    listEl.innerHTML = `<div class="fd-phead"><a class="fd-circ" href="#/feeds/sources" aria-label="Feeds and folders">${ICON.back}</a>
+        <div class="fd-ptitle"><b>${esc(title)}</b><small>${esc(sub)}</small></div>
+        <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button></div>
+      <div class="fd-psearch"${searchOpen ? '' : ' hidden'}><input type="search" placeholder="Search these articles" value="${esc(query)}" aria-label="Search these articles"></div>
+      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? '<button type="button" class="btn ghost fd-more-btn" data-act="fd-loadmore">Load more</button>' : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty"><p>🎉</p><p>${show === 'unread' ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>
+      <div class="fd-ptools"><button type="button" class="fd-circ fd-float" data-act="fd-markall" aria-label="Mark all as read">${ICON.check}</button>
+        <div class="fd-seg fd-float" role="group" aria-label="Show">${[['starred', 'Starred', ICON.star], ['unread', 'Unread', ICON.dot], ['all', 'Everything', ICON.lines]].map(([v, l, ic]) => `<button type="button" data-act="fd-show" data-show="${v}" aria-label="${l}" aria-pressed="${show === v}"${show === v ? ' class="on"' : ''}>${ic}</button>`).join('')}</div></div>`;
+    listEl.scrollTop = keepScroll;
+    const input = $('.fd-psearch input', listEl);
+    input.addEventListener('input', () => { query = input.value; const pos = input.selectionStart; drawPhoneList(); const i2 = $('.fd-psearch input', listEl); i2.focus(); try { i2.setSelectionRange(pos, pos); } catch { /* fine */ } });
+    bindSwipes();
+  }
+  function setShow(v) {
+    if (v === 'starred') { if (stream !== 'starred') location.hash = listHash('starred'); return; }
+    setPref('unreadOnly', v === 'unread');
+    if (stream === 'starred') { location.hash = '#/feeds'; return; }
+    drawList(); loadList();
+  }
+
   const rowHtml = (it) => `<a class="fd-row${it.read ? ' read' : ''}" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(it.id)}" data-id="${esc(it.id)}">
     <span class="fd-row-dot">${it.starred ? `<span class="fd-star">${ICONS.star}</span>` : it.read ? '' : '<span class="fd-unread-dot"></span>'}</span>
     <span class="fd-row-main"><small class="fd-row-meta">${esc(it.feedTitle)} · ${relTime(it.published)}</small><b class="fd-row-title">${esc(it.title)}</b>${pref('previews', true) && it.snippet ? `<span class="fd-row-snip">${esc(it.snippet)}</span>` : ''}</span>
@@ -308,8 +382,9 @@ export function mountFeeds(el, rest = '') {
     readEl.dataset.shown = '1';
     const { prev, next } = neighbours();
     if (!it.read && pref('markOnOpen', true)) setRead(it, true);
+    if (PHONE()) { drawPhoneReader(it, prev, next); return; }
     readEl.innerHTML = `<div class="fd-reader-bar">
-        ${PHONE() ? `<a class="icon-btn" href="#/feeds/s/${encodeURIComponent(stream)}" aria-label="Back to the list">${ICONS.back}</a>` : ''}
+        ${PHONE() ? `<a class="icon-btn" href="${listHash(stream)}" aria-label="Back to the list">${ICONS.back}</a>` : ''}
         <button type="button" class="icon-btn" data-act="fd-read" aria-label="${it.read ? 'Mark unread' : 'Mark read'}" title="${it.read ? 'Mark unread' : 'Mark read'} (M)">${it.read ? ICON.read : ICON.unread}</button>
         <button type="button" class="icon-btn${it.starred ? ' fd-on' : ''}" data-act="fd-star" aria-label="${it.starred ? 'Unstar' : 'Star'}" title="Star (S)">${ICONS.star}</button>
         <span class="de-grow"></span>
@@ -322,6 +397,35 @@ export function mountFeeds(el, rest = '') {
         ${it.audio ? `<p><a class="btn small" href="${esc(it.audio)}" target="_blank" rel="noopener noreferrer">▶ Play episode</a></p>` : ''}
         <div class="fd-body">${cleanArticle(it.html, it.url)}</div>
         ${next ? `<a class="fd-next-card" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(next.id)}"><small class="muted">Next</small><b>${esc(next.title)}</b></a>` : '<p class="muted small fd-end">End of the list.</p>'}</div>`;
+    readEl.scrollTop = 0;
+  }
+
+  // Phone article, Reeder style: round back button and a pill (text size, share) on top; the
+  // usual heading, then the article's picture; a floating bar at the bottom for
+  // read, star, the original page, and previous / next.
+  function drawPhoneReader(it, prev, next) {
+    let body = cleanArticle(it.html, it.url);
+    // The article's picture goes on top; the same picture further down is dropped.
+    const hero = it.image && imgUrl(it.image, it.url);
+    const showHero = !!hero;
+    if (hero) {
+      const tag = body.match(new RegExp(`<img[^>]*src="${esc(hero).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`));
+      if (tag) body = body.replace(tag[0], '').replace(/<figure>\s*<figcaption>.*?<\/figcaption>\s*<\/figure>/s, '');
+    }
+    readEl.innerHTML = `<div class="fd-rtop"><a class="fd-circ fd-float" href="${listHash(stream)}" aria-label="Back to the list">${ICON.back}</a>
+        <div class="fd-pill fd-float"><button type="button" data-act="fd-size" aria-label="Text size"><span class="fd-aa">Aa</span></button>${it.url ? `<button type="button" data-act="fd-share" aria-label="Share">${ICON.share}</button>` : ''}</div></div>
+      <div class="fd-article fd-particle">
+        <p class="fd-art-feed">${esc(it.feedTitle)}</p><h1>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</h1>
+        <p class="muted small">${[it.author, new Date(it.published).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), `${it.minutes} min read`].filter(Boolean).map(esc).join(' · ')}</p>
+        ${showHero ? `<img class="fd-hero" alt="" src="${esc(hero)}">` : ''}
+        ${it.audio ? `<p><a class="btn small" href="${esc(it.audio)}" target="_blank" rel="noopener noreferrer">▶ Play episode</a></p>` : ''}
+        <div class="fd-body">${body}</div>
+        ${next ? `<a class="fd-next-card" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(next.id)}"><small class="muted">Next</small><b>${esc(next.title)}</b></a>` : '<p class="muted small fd-end">End of the list.</p>'}</div>
+      <div class="fd-rtools"><div class="fd-pill fd-float">
+          <button type="button" data-act="fd-read" aria-label="${it.read ? 'Mark unread' : 'Mark read'}">${it.read ? ICON.ring : ICON.dot}</button>
+          <button type="button" data-act="fd-star" class="${it.starred ? 'fd-on' : ''}" aria-label="${it.starred ? 'Unstar' : 'Star'}">${ICON.star}</button>
+          ${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open the original page">${ICON.page}</a>` : ''}</div>
+        <div class="fd-pill fd-float"><button type="button" data-act="fd-prev" aria-label="Previous" ${prev ? '' : 'disabled'}>${ICON.up}</button><button type="button" data-act="fd-next" aria-label="Next" ${next ? '' : 'disabled'}>${ICON.down}</button></div></div>`;
     readEl.scrollTop = 0;
   }
 
@@ -410,6 +514,7 @@ export function mountFeeds(el, rest = '') {
       let x0 = 0, y0 = 0, dx = 0, moving = false;
       row.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; moving = false; }, { passive: true });
       row.addEventListener('touchmove', (e) => {
+        if (x0 < EDGE) return; // from the edge: that swipe means back
         const x = e.touches[0].clientX - x0, y = e.touches[0].clientY - y0;
         if (!moving && Math.abs(x) > 12 && Math.abs(x) > Math.abs(y) * 1.5) moving = true;
         if (moving) { dx = Math.max(-110, Math.min(110, x)); row.style.transform = `translateX(${dx}px)`; row.dataset.swipe = dx > 60 ? 'read' : dx < -60 ? 'star' : ''; }
@@ -450,6 +555,8 @@ export function mountFeeds(el, rest = '') {
       case 'fd-twist': { e.preventDefault(); const f = a.closest('.fd-folder'); f.classList.toggle('open'); const o = pref('openFolders', {}); o[f.dataset.folder] = f.classList.contains('open'); setPref('openFolders', o); break; }
       case 'fd-unread': e.preventDefault(); setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); loadList(); break;
       case 'fd-markall': e.preventDefault(); markAll(); break;
+      case 'fd-show': e.preventDefault(); setShow(a.dataset.show); break;
+      case 'fd-search': { e.preventDefault(); const open = listEl.dataset.search !== '1'; listEl.dataset.search = open ? '1' : ''; if (!open) query = ''; drawList(); if (open) $('.fd-psearch input', listEl).focus(); break; }
       case 'fd-listmenu': e.preventDefault(); optionsMenu(a); break;
       case 'fd-loadmore': e.preventDefault(); a.disabled = true; a.textContent = 'Loading…'; loadList(true); break;
       case 'fd-read': if (it) setRead(it, !it.read); break;
@@ -491,6 +598,39 @@ export function mountFeeds(el, rest = '') {
     else if (k === 'r') { feedsState.lists.clear(); loadSubs(true).then(drawSources, () => {}); loadList(); }
   };
   const onChange = () => { if (!alive) return; drawSources(); if (stream) drawList(); if (articleId) { const it = feedsState.byId.get(articleId); const r = $('[data-act="fd-read"]', readEl); if (it && r) r.innerHTML = it.read ? ICON.read : ICON.unread; const s = $('[data-act="fd-star"]', readEl); if (it && s) s.classList.toggle('fd-on', it.starred); } watchScroll(); };
+  // Swipe in from the left edge = back (article -> list, list -> feeds and folders). The page
+  // follows the finger, like iOS.
+  const backHash = () => (articleId ? listHash(stream) : stream ? '#/feeds/sources' : null);
+  let edge = null;
+  const onEdgeStart = (e) => {
+    const t = e.touches[0];
+    if (!PHONE() || t.clientX > EDGE || !backHash()) { edge = null; return; }
+    edge = { x: t.clientX, y: t.clientY, dx: 0, on: false, pane: articleId ? readEl : listEl };
+  };
+  const onEdgeMove = (e) => {
+    if (!edge) return;
+    const t = e.touches[0];
+    const dx = t.clientX - edge.x, dy = t.clientY - edge.y;
+    if (!edge.on) { if (Math.abs(dy) > 14 && Math.abs(dy) > dx) { edge = null; return; } if (dx > 10) edge.on = true; else return; }
+    edge.dx = Math.max(0, dx);
+    edge.pane.style.transition = 'none';
+    edge.pane.style.transform = `translateX(${edge.dx}px)`;
+  };
+  const onEdgeEnd = () => {
+    if (!edge) return;
+    const { pane, dx, on } = edge; edge = null;
+    if (!on) return;
+    pane.style.transition = 'transform .18s ease-out';
+    if (dx > Math.min(110, window.innerWidth * 0.28)) { pane.style.transform = 'translateX(100%)'; setTimeout(() => { location.hash = backHash(); }, 150); }
+    else pane.style.transform = '';
+  };
+  el.addEventListener('touchstart', onEdgeStart, { passive: true });
+  el.addEventListener('touchmove', onEdgeMove, { passive: true });
+  el.addEventListener('touchend', onEdgeEnd);
+  el.addEventListener('touchcancel', onEdgeEnd);
+  // Sites with no favicon, pictures that won't load: hide them.
+  const onImgError = (e) => { const c = e.target.classList; if (c && (c.contains('fd-fav') || c.contains('fd-hero'))) e.target.style.display = 'none'; };
+  el.addEventListener('error', onImgError, true);
   el.addEventListener('click', onClick);
   el.addEventListener('contextmenu', onContext);
   el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -504,7 +644,7 @@ export function mountFeeds(el, rest = '') {
   drawReader();
   loadSubs(!feedsState.subs).then(() => { if (alive) drawSources(); }, (err) => { if (alive && !feedsState.subs && !cachedSubs()) srcEl.innerHTML = errorBox(err, 'Feeds'); if (alive && err && err.code === 'not_set_up') listEl.innerHTML = errorBox(err, 'Feeds'); });
   if (stream && !items()) loadList(); else { watchScroll(); }
-  return () => { alive = false; if (io) io.disconnect(); document.removeEventListener('keydown', onKey); document.removeEventListener('dogear:feeds', onChange); el.removeEventListener('click', onClick); el.removeEventListener('contextmenu', onContext); };
+  return () => { alive = false; if (io) io.disconnect(); document.removeEventListener('keydown', onKey); document.removeEventListener('dogear:feeds', onChange); el.removeEventListener('click', onClick); el.removeEventListener('contextmenu', onContext); el.removeEventListener('error', onImgError, true); };
 }
 
 // ======================================================================
