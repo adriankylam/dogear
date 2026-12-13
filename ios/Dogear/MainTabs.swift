@@ -3,9 +3,60 @@ import SwiftUI
 /// The app's tabs. For the owner: Home (the dashboard), My tasks, Feeds (Paws), Shopping (Chow's
 /// lists) and Notes. The Inbox is a row at the top of My tasks. People invited to a shared space
 /// get My tasks, Inbox and Notes (Home, Feeds and Shopping are the owner's own).
-/// Web screens have no back button; the tab bar moves between them.
-enum AppTab: String, Hashable {
+/// Web screens have no back button; the tab bar moves between them. The order is set in Settings.
+enum AppTab: String, Hashable, Identifiable {
     case home, tasks, inbox, feeds, shop, browse
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .home: return "Home"
+        case .tasks: return "My tasks"
+        case .inbox: return "Inbox"
+        case .feeds: return "Feeds"
+        case .shop: return "Shopping"
+        case .browse: return "Notes"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .home: return "house"
+        case .tasks: return "checkmark.circle"
+        case .inbox: return "tray"
+        case .feeds: return "dot.radiowaves.up.forward"
+        case .shop: return "cart"
+        case .browse: return "square.grid.2x2"
+        }
+    }
+    /// The web screen a tab shows (Notes is the native page list).
+    var route: String {
+        switch self {
+        case .home: return "#/home"
+        case .tasks: return "#/tasks"
+        case .inbox: return "#/tasks/inbox"
+        case .feeds: return "#/feeds"
+        case .shop: return "#/shop"
+        case .browse: return ""
+        }
+    }
+}
+
+/// The tab bar's order, set in Settings > Tab order and kept on this iPhone as "home,tasks,...".
+/// Tabs this person doesn't have are left out; tabs missing from the saved order go at the end.
+enum TabLayout {
+    static let owner: [AppTab] = [.home, .tasks, .feeds, .shop, .browse]
+    static let member: [AppTab] = [.tasks, .inbox, .browse]
+
+    static func order(_ saved: String, owner isOwner: Bool) -> [AppTab] {
+        let allowed = isOwner ? owner : member
+        var out: [AppTab] = []
+        for part in saved.split(separator: ",") {
+            if let t = AppTab(rawValue: String(part)), allowed.contains(t), !out.contains(t) { out.append(t) }
+        }
+        for t in allowed where !out.contains(t) { out.append(t) }
+        return out
+    }
+
+    static func save(_ tabs: [AppTab]) -> String { tabs.map(\.rawValue).joined(separator: ",") }
 }
 
 @MainActor
@@ -19,6 +70,7 @@ struct MainTabs: View {
     @ObservedObject private var tabs = TabState.shared
     @ObservedObject private var actions = QuickActions.shared
     @AppStorage(Prefs.start) private var start = StartScreen.standard.rawValue
+    @AppStorage(Prefs.tabOrder) private var tabOrder = ""
     @State private var started = false
 
     /// Owner devices are paired with a Dogear device token (dg1_); invited people use a
@@ -27,34 +79,11 @@ struct MainTabs: View {
 
     var body: some View {
         TabView(selection: $tabs.selected) {
-            if isOwner {
-                EditorView(route: "#/home", tab: .home)
-                    .background(Color(uiColor: .systemBackground))
-                    .tabItem { Label("Home", systemImage: "house") }
-                    .tag(AppTab.home)
+            ForEach(TabLayout.order(tabOrder, owner: isOwner)) { tab in
+                page(tab)
+                    .tabItem { Label(tab.label, systemImage: tab.icon) }
+                    .tag(tab)
             }
-            EditorView(route: "#/tasks", tab: .tasks)
-                .background(Color(uiColor: .systemBackground))
-                .tabItem { Label("My tasks", systemImage: "checkmark.circle") }
-                .tag(AppTab.tasks)
-            if isOwner {
-                EditorView(route: "#/feeds", tab: .feeds)
-                    .background(Color(uiColor: .systemBackground))
-                    .tabItem { Label("Feeds", systemImage: "dot.radiowaves.up.forward") }
-                    .tag(AppTab.feeds)
-                EditorView(route: "#/shop", tab: .shop)
-                    .background(Color(uiColor: .systemBackground))
-                    .tabItem { Label("Shopping", systemImage: "cart") }
-                    .tag(AppTab.shop)
-            } else {
-                EditorView(route: "#/tasks/inbox", tab: .inbox)
-                    .background(Color(uiColor: .systemBackground))
-                    .tabItem { Label("Inbox", systemImage: "tray") }
-                    .tag(AppTab.inbox)
-            }
-            PagesView()
-                .tabItem { Label("Notes", systemImage: "square.grid.2x2") }
-                .tag(AppTab.browse)
         }
         .onAppear {
             guard !started else { return }
@@ -70,6 +99,15 @@ struct MainTabs: View {
         }
         .onChange(of: actions.pending) { _, _ in pickTabForAction() }
         .onChange(of: session.openRoute) { _, route in open(route) }
+    }
+
+    @ViewBuilder private func page(_ tab: AppTab) -> some View {
+        if tab == .browse {
+            PagesView()
+        } else {
+            EditorView(route: tab.route, tab: tab)
+                .background(Color(uiColor: .systemBackground))
+        }
     }
 
     /// The Inbox: its own tab for invited people, a screen inside My tasks for the owner.

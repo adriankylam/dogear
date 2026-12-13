@@ -4,6 +4,13 @@ import XCTest
 final class PairLinkTests: XCTestCase {
     let token = "dg1_" + String(repeating: "aB3", count: 13) + "x"
 
+    func testTabOrderKeepsOnlyThisPersonsTabs() {
+        XCTAssertEqual(TabLayout.order("", owner: true), [.home, .tasks, .feeds, .shop, .browse])
+        XCTAssertEqual(TabLayout.order("feeds,tasks", owner: true), [.feeds, .tasks, .home, .shop, .browse])
+        XCTAssertEqual(TabLayout.order("feeds,browse,inbox,nonsense,browse", owner: false), [.browse, .inbox, .tasks])
+        XCTAssertEqual(TabLayout.save([.shop, .home]), "shop,home")
+    }
+
     func testReadsALinkCode() throws {
         let link = try XCTUnwrap(PairLink.parse("dogear://pair?server=https%3A%2F%2Fdogear.example.com&token=\(token)&name=Adrian%27s%20iPhone"))
         XCTAssertEqual(link.server.absoluteString, "https://dogear.example.com")

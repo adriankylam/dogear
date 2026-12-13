@@ -12,6 +12,7 @@ enum Prefs {
     static let lock = "lockOn"
     static let lockDelay = "lockDelay"
     static let lastPage = "lastPage"
+    static let tabOrder = "tabOrder"
 
     /// Reminders are on unless turned off.
     static var remindersOn: Bool {

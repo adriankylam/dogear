@@ -39,6 +39,7 @@ struct SettingsView: View {
                     Picker("Open to", selection: $start) {
                         ForEach(StartScreen.allCases) { Text($0.label).tag($0.rawValue) }
                     }
+                    NavigationLink("Tab order") { TabOrderView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }
                 } header: { Text("General") }
 
                 Section {
@@ -171,5 +172,37 @@ struct SettingsView: View {
         await WebHost.shared.clearOffline()
         PageCache.clear()
         note = "The offline copy was cleared. Pull down on the page list to load it again."
+    }
+}
+
+/// Settings > Tab order: drag the tabs into the order the tab bar should show.
+struct TabOrderView: View {
+    let owner: Bool
+    @AppStorage(Prefs.tabOrder) private var saved = ""
+    @State private var tabs: [AppTab] = []
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(tabs) { tab in
+                    Label(tab.label, systemImage: tab.icon)
+                }
+                .onMove { from, to in
+                    tabs.move(fromOffsets: from, toOffset: to)
+                    saved = TabLayout.save(tabs)
+                }
+            } footer: { Text("Drag to change the order of the tabs at the bottom of the screen.") }
+            Section {
+                Button("Back to the standard order") {
+                    saved = ""
+                    tabs = TabLayout.order("", owner: owner)
+                }
+                .disabled(tabs == TabLayout.order("", owner: owner))
+            }
+        }
+        .environment(\.editMode, .constant(.active))
+        .navigationTitle("Tab order")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { tabs = TabLayout.order(saved, owner: owner) }
     }
 }
