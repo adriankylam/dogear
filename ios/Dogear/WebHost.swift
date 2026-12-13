@@ -21,13 +21,21 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
 
     static func themeScript() -> String {
-        "try { localStorage.setItem('mini:theme', '\(themeMode())'); } catch (e) {}"
+        themeJS(themeMode())
+    }
+
+    /// Shared template 1.5+: no saved choice; a forced mode is a short override in
+    /// sessionStorage "mini:theme-now"; none means follow the device.
+    static func themeJS(_ mode: String) -> String {
+        mode == "system"
+            ? "try { sessionStorage.removeItem('mini:theme-now'); } catch (e) {}"
+            : "try { sessionStorage.setItem('mini:theme-now', '\(mode)'); } catch (e) {}"
     }
 
     /// Called when Appearance changes in Settings, so the open page follows at once.
     func applyTheme() {
         let mode = Self.themeMode()
-        webView.evaluateJavaScript("try { localStorage.setItem('mini:theme', '\(mode)'); if (window.MiniTheme) MiniTheme.set('\(mode)'); } catch (e) {}")
+        webView.evaluateJavaScript(Self.themeJS(mode) + " try { if (window.MiniTheme) MiniTheme.set('\(mode)'); } catch (e) {}")
     }
 
     private func makeWebView() -> WKWebView {
