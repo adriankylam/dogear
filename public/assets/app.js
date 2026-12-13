@@ -1044,7 +1044,7 @@ function showSettings() {
       </nav>
 
       <div data-pane="general" role="tabpanel">
-      <section class="de-card"><h2>Appearance</h2><p class="muted small">Saved on this device. Light or dark is set with the theme button in the apps menu (top right) and applies to all your apps.</p>
+      <section class="de-card"><h2>Appearance</h2><p class="muted small">Saved on this device. Light or dark follows your device. The theme button in the apps menu (top right) can force light or dark in all your apps for a few hours.</p>
         <label class="field">Font<select data-set="font"><option value="sans">Sans serif</option><option value="serif">Serif</option><option value="mono">Monospace</option></select></label>
         <label class="de-switch"><input type="checkbox" data-set="wide"><span>Full width pages</span></label>
         <label class="de-switch"><input type="checkbox" data-set="small"><span>Smaller text</span></label></section>
