@@ -8,6 +8,7 @@
 //   const close = mountAlerts(el, {
 //     request: (method, path, body) => Promise<json>,  // path like '/messages?before=9'
 //     image: (att) => url,          // a message picture
+//     logo: (name) => url,          // an app logo found by name (GET /logo/:name)
 //     sound: (name) => url | null,  // a sound preview, or null to hide the play buttons
 //     webPush: { subscribe } | null,  // "get alerts in this browser" (Howl site only)
 //     tab: 'alerts', onTab(tab), onUnread(n),
@@ -15,6 +16,8 @@
 // CSS: alerts.css (class prefix hw-).
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// A person's shown name. The owner shows as "You" until they give themselves a name.
+const nm = (p) => (!p ? 'You' : p.owner && (!p.name || p.name === 'You') ? 'You' : p.name);
 const $ = (sel, root) => root.querySelector(sel);
 const $$ = (sel, root) => [...root.querySelectorAll(sel)];
 const TABS = [['alerts', 'Alerts'], ['send', 'Send'], ['apps', 'Apps'], ['devices', 'Devices'], ['settings', 'Settings']];
@@ -130,7 +133,8 @@ async function iconData(file) {
 }
 
 export function mountAlerts(el, opts) {
-  const { request, image = () => '', sound = () => null, webPush = null } = opts;
+  const { request, image = () => '', sound = () => null, webPush = null, logo = null } = opts;
+  let logoIndex = null; // public/icon-index.json, loaded on the first Find
   // The iPhone app's web view has no built-in confirm/prompt: Dogear passes its own dialogs.
   const ask = opts.confirm || (async (text) => window.confirm(text));
   const askText = opts.prompt || (async (text, value) => window.prompt(text, value));
@@ -153,7 +157,7 @@ export function mountAlerts(el, opts) {
 
   // Someone other than the owner (through Dogear) sees only Alerts, Devices and their key.
   const isPerson = () => ov && ov.role === 'person';
-  const personName = (id) => { const p = (ov.people || []).find((x) => x.id === id); return p ? (p.owner ? 'you' : p.name) : 'someone removed'; };
+  const personName = (id) => { const p = (ov.people || []).find((x) => x.id === id); return p ? nm(p) : 'someone removed'; };
   async function loadOverview() {
     ov = await request('GET', '/overview');
     ov.people = ov.people || [];
@@ -209,7 +213,7 @@ export function mountAlerts(el, opts) {
           <option value="">All apps</option><option value="howl"${appFilter === 'howl' ? ' selected' : ''}>Sent from the web</option>
           ${apps.map((a) => `<option value="${esc(a.id)}"${appFilter === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}
         </select>
-        ${ov.people.length > 1 ? `<select data-in="person" aria-label="Show alerts for"><option value="">Everyone</option>${ov.people.map((p) => `<option value="${esc(p.id)}"${personFilter === p.id ? ' selected' : ''}>${esc(p.owner ? 'Just me' : p.name)}</option>`).join('')}</select>` : ''}
+        ${ov.people.length > 1 ? `<select data-in="person" aria-label="Show alerts for"><option value="">Everyone</option>${ov.people.map((p) => `<option value="${esc(p.id)}"${personFilter === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('')}</select>` : ''}
         ${isPerson() ? '' : '<button type="button" class="hw-btn hw-ghost" data-act="clear">Clear…</button>'}
       </div>
       <div class="hw-list" aria-live="polite"></div>`;
@@ -293,7 +297,7 @@ export function mountAlerts(el, opts) {
         </div>
         <div class="hw-pic-preview" data-pic hidden></div>
         <fieldset class="hw-to"><legend>Send to</legend>
-          <label class="hw-check"><input type="radio" name="to" value="all" checked> ${others.length ? 'You' : 'All devices'} (${dev.length} device${dev.length === 1 ? '' : 's'})</label>
+          <label class="hw-check"><input type="radio" name="to" value="all" checked> ${others.length ? esc(nm(ov.people.find((p) => p.owner))) : 'All devices'} (${dev.length} device${dev.length === 1 ? '' : 's'})</label>
           ${others.map((p) => `<label class="hw-check"><input type="radio" name="to" value="u:${esc(p.key)}"> ${esc(p.name)} (${p.devices} device${p.devices === 1 ? '' : 's'})</label>`).join('')}
           ${ov.groups.map((g) => `<label class="hw-check"><input type="radio" name="to" value="g:${esc(g.key)}"> Group: ${esc(g.name)}</label>`).join('')}
           ${dev.length > 1 ? `<label class="hw-check"><input type="radio" name="to" value="pick"> Some devices</label><div class="hw-pick" data-pick hidden>${dev.map((d) => `<label class="hw-check"><input type="checkbox" name="dev" value="${esc(d.name)}"> ${esc(d.name)}</label>`).join('')}</div>` : ''}
@@ -385,13 +389,15 @@ export function mountAlerts(el, opts) {
     return `<form class="hw-form hw-app-edit" data-app-form="${a ? esc(a.id) : ''}">
       <div class="hw-row">
         <label>Name<input name="name" maxlength="60" value="${esc(a ? a.name : '')}" required></label>
-        <label><span>Icon <span class="hw-muted">(an emoji, or pick a picture)</span></span><span class="hw-inline"><input name="icon" maxlength="16" value="${esc(a && a.icon && !a.icon.startsWith('data:') ? a.icon : '')}" placeholder="💾"><input type="file" name="iconfile" accept="image/*" aria-label="Icon picture"></span></label>
+        <label><span>Icon <span class="hw-muted">(an emoji, or pick a picture)</span></span><span class="hw-inline"><input name="icon" maxlength="16" value="${esc(a && a.icon && !a.icon.startsWith('data:') ? a.icon : '')}" placeholder="💾"><input type="file" name="iconfile" accept="image/*" aria-label="Icon picture">${logo ? '<button type="button" class="hw-btn hw-small" data-act="logo-find">Find icon</button>' : ''}</span></label>
       </div>
       <div class="hw-row">
-        <label>Sound<select name="sound"><option value="">Default</option>${sounds.map(([k, n]) => `<option value="${k}"${a && a.sound === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+        <label>Sound<select name="sound"><option value="">Default</option>${sounds.map(([k, n]) => `<option value="${k}"${(a ? a.sound : 'none') === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
         <label>Monthly limit<input name="monthly_limit" type="number" min="1" max="100000" value="${a ? a.monthly_limit : 10000}"></label>
       </div>
       ${a ? `<div class="hw-row"><label>Mute<select name="mute"><option value="">${a.muted_until && a.muted_until > Date.now() ? 'Keep muted' : 'Not muted'}</option><option value="0">Unmute</option><option value="3600">For 1 hour</option><option value="28800">For 8 hours</option><option value="86400">For 1 day</option><option value="604800">For 1 week</option></select></label><span></span></div>` : ''}
+      <div class="hw-logos" data-logos hidden></div>
+      ${a && !a.system ? (a.token ? tokenBox(a.token) : '<p class="hw-muted hw-small-text">This app was made before Howl kept tokens. Tap New token once to see it here.</p>') : ''}
       <p class="hw-muted hw-small-text">Muted apps still arrive, without sound, and show in the history.</p>
       <div class="hw-actions">
         <button type="submit" class="hw-btn hw-primary">${a ? 'Save' : 'Create app'}</button>
@@ -413,12 +419,37 @@ export function mountAlerts(el, opts) {
     </div>`;
   }
 
-  function showToken(token, name) {
+  function tokenBox(token) {
+    return `<div class="hw-token"><p><b>Token</b></p><p class="hw-key"><code>${esc(token)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(token)}" aria-label="Copy the token" title="Copy">${SVG.copy}</button></p><details class="hw-more" open><summary>Ready-made addresses for other apps</summary>${connectList(token)}</details></div>`;
+  }
+
+  // After making an app or a new token: open its editor, which shows the token.
+  function showToken(token, name, id) {
+    const btn = id && $(`[data-app="${CSS.escape(id)}"] [data-act=app-menu]`, body);
+    if (btn) { btn.click(); $('[data-app-form] .hw-token', body)?.scrollIntoView({ block: 'center' }); return; }
     const box = document.createElement('div');
-    box.className = 'hw-token';
-    box.innerHTML = `<p><b>${esc(name)}'s token</b>: copy it now. Howl keeps only a fingerprint, so it can't be shown again.</p><p class="hw-key"><code>${esc(token)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(token)}" aria-label="Copy the token" title="Copy">${SVG.copy}</button></p><details class="hw-more"><summary>Ready-made addresses for other apps</summary>${connectList(token)}</details>`;
+    box.innerHTML = tokenBox(token);
     body.prepend(box);
-    box.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Logos whose name or alias matches the words typed, best first.
+  async function findLogos(q) {
+    if (!logoIndex) logoIndex = (await request('GET', '/logo-index')).map((r) => r.split('|'));
+    const want = q.toLowerCase().replace(/[^a-z0-9 .-]+/g, ' ').trim();
+    if (!want) return [];
+    const slug = want.replace(/\s+/g, '-');
+    const scored = [];
+    for (const [name, ...aliases] of logoIndex) {
+      const all = [name, name.replace(/-/g, ' '), ...aliases];
+      let score = 0;
+      if (name === slug) score = 110;
+      else if (aliases.includes(want)) score = 100;
+      else if (name.startsWith(slug) || aliases.some((x) => x.startsWith(want))) score = 60 - name.length / 10;
+      else if (all.some((x) => x.includes(want))) score = 30 - name.length / 10;
+      else if (want.split(' ').every((w) => w.length > 1 && all.some((x) => x.includes(w)))) score = 10;
+      if (score) scored.push([score, name]);
+    }
+    return scored.sort((x, y) => y[0] - x[0]).slice(0, 12).map((x) => x[1]);
   }
 
   // ---------------- Devices ----------------
@@ -447,9 +478,9 @@ export function mountAlerts(el, opts) {
 
   function personRow(p) {
     return `<div class="hw-person" data-person="${esc(p.id)}">
-      <span class="hw-icon hw-letter" aria-hidden="true">${esc((p.owner ? 'You' : p.name).slice(0, 1).toUpperCase())}</span>
-      <div class="hw-app-main"><b>${esc(p.owner ? 'You' : p.name)}</b>
-        <span class="hw-muted hw-small-text">${p.owner ? 'Owner' : esc(p.email || 'No email yet: they can\'t sign in')} · ${p.devices} device${p.devices === 1 ? '' : 's'}</span>
+      <span class="hw-icon hw-letter" aria-hidden="true">${esc(nm(p).slice(0, 1).toUpperCase())}</span>
+      <div class="hw-app-main"><b>${esc(nm(p))}</b>
+        <span class="hw-muted hw-small-text">${p.owner ? 'Owner (you)' : esc(p.email || 'No email yet: they can\'t sign in')} · ${p.devices} device${p.devices === 1 ? '' : 's'}</span>
         <span class="hw-key hw-small-text"><code>${esc(p.key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(p.key)}" aria-label="Copy ${esc(p.name)}'s user key" title="Copy">${SVG.copy}</button></span></div>
       <button type="button" class="hw-btn hw-small" data-act="person-edit">Edit</button>
     </div>`;
@@ -469,14 +500,14 @@ export function mountAlerts(el, opts) {
     return `<div class="hw-dev${d.enabled ? '' : ' off'}" data-dev="${esc(d.id)}">
       <span class="hw-icon hw-emoji" aria-hidden="true">${d.kind === 'ios' ? '📱' : '💻'}</span>
       <div class="hw-app-main"><b>${esc(d.name)}</b><span class="hw-muted hw-small-text">${d.kind === 'ios' ? `iPhone (Dogear)${d.apns_env === 'sandbox' ? ', test build' : ''}` : 'Browser'} · seen ${esc(ago(d.last_seen))}${d.enabled ? '' : ' · off'}${d.last_error ? ` · last error: ${esc(d.last_error)}` : ''}</span>
-        ${ov.people.length > 1 ? `<label class="hw-inline hw-small-text">Gets alerts for <select data-in="dev-person">${ov.people.map((p) => `<option value="${esc(p.id)}"${d.person === p.id ? ' selected' : ''}>${esc(p.owner ? 'You' : p.name)}</option>`).join('')}</select></label>` : ''}</div>
+        ${ov.people.length > 1 ? `<label class="hw-inline hw-small-text">Gets alerts for <select data-in="dev-person">${ov.people.map((p) => `<option value="${esc(p.id)}"${d.person === p.id ? ' selected' : ''}>${esc(nm(p))}</option>`).join('')}</select></label>` : ''}</div>
       <button type="button" class="hw-btn hw-small" data-act="dev-test">Test</button>
       <button type="button" class="hw-btn hw-small" data-act="dev-menu">Edit</button>
     </div>`;
   }
 
   function groupRow(g) {
-    const names = [...ov.people.filter((p) => (g.people || []).includes(p.id)).map((p) => (p.owner ? 'You' : p.name)), ...ov.devices.filter((d) => g.devices.includes(d.id)).map((d) => d.name)];
+    const names = [...ov.people.filter((p) => (g.people || []).includes(p.id)).map((p) => nm(p)), ...ov.devices.filter((d) => g.devices.includes(d.id)).map((d) => d.name)];
     return `<div class="hw-group" data-group="${esc(g.key)}">
       <div class="hw-app-main"><b>${esc(g.name)}</b><span class="hw-muted hw-small-text">${names.length ? esc(names.join(', ')) : 'Nobody yet'}</span>
       <span class="hw-key hw-small-text"><code>${esc(g.key)}</code><button type="button" class="hw-icon-btn" data-act="copy" data-text="${esc(g.key)}" aria-label="Copy the group key" title="Copy">${SVG.copy}</button></span></div>
@@ -487,7 +518,7 @@ export function mountAlerts(el, opts) {
   function groupEditor(g) {
     return `<form class="hw-form" data-group-form="${g ? esc(g.key) : ''}">
       <label>Name<input name="name" maxlength="60" value="${esc(g ? g.name : '')}" required></label>
-      ${ov.people.length > 1 ? `<fieldset class="hw-to"><legend>People <span class="hw-muted">(all their devices)</span></legend>${ov.people.map((p) => `<label class="hw-check"><input type="checkbox" name="person" value="${esc(p.id)}"${g && (g.people || []).includes(p.id) ? ' checked' : ''}> ${esc(p.owner ? 'You' : p.name)}</label>`).join('')}</fieldset>` : ''}
+      ${ov.people.length > 1 ? `<fieldset class="hw-to"><legend>People <span class="hw-muted">(all their devices)</span></legend>${ov.people.map((p) => `<label class="hw-check"><input type="checkbox" name="person" value="${esc(p.id)}"${g && (g.people || []).includes(p.id) ? ' checked' : ''}> ${esc(nm(p))}</label>`).join('')}</fieldset>` : ''}
       <fieldset class="hw-to"><legend>${ov.people.length > 1 ? 'And these devices' : 'Devices'}</legend>${ov.devices.map((d) => `<label class="hw-check"><input type="checkbox" name="dev" value="${esc(d.id)}"${g && g.devices.includes(d.id) ? ' checked' : ''}> ${esc(d.name)}</label>`).join('') || '<p class="hw-muted">No devices yet.</p>'}</fieldset>
       <div class="hw-actions"><button type="submit" class="hw-btn hw-primary">${g ? 'Save' : 'Create group'}</button><button type="button" class="hw-btn hw-ghost" data-act="group-cancel">Cancel</button>${g ? '<button type="button" class="hw-btn hw-danger" data-act="group-delete">Delete…</button>' : ''}</div>
     </form>`;
@@ -513,7 +544,7 @@ export function mountAlerts(el, opts) {
         <label>Send as<select name="${px}app"><option value="">Email</option>${own.map((a) => `<option value="${esc(a.id)}"${o.app === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
         <label>Priority<select name="${px}priority">${PRIOS.map(([v, n]) => `<option value="${v}"${(o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
-      ${ov.people.length > 1 || ov.groups.length ? `<label>Send to<select name="${px}key"><option value="">You</option>${ov.people.filter((p) => !p.owner).map((p) => `<option value="${esc(p.key)}"${o.key === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${ov.groups.map((g) => `<option value="${esc(g.key)}"${o.key === g.key ? ' selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}</select></label>` : ''}
+      ${ov.people.length > 1 || ov.groups.length ? `<label>Send to<select name="${px}key"><option value="">${esc(nm(ov.people.find((p) => p.owner)))}</option>${ov.people.filter((p) => !p.owner).map((p) => `<option value="${esc(p.key)}"${o.key === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${ov.groups.map((g) => `<option value="${esc(g.key)}"${o.key === g.key ? ' selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}</select></label>` : ''}
       <div class="hw-row">
         <label>Sound<select name="${px}sound"><option value="">App or default sound</option>${Object.entries(ov.sounds).map(([k, n]) => `<option value="${k}"${o.sound === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
         <label>Title<select name="${px}title">${TITLES.map(([v, n]) => `<option value="${v}"${(o.title || 'subject') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -663,12 +694,32 @@ export function mountAlerts(el, opts) {
         const holder = t.closest('[data-app]');
         holder.insertAdjacentHTML('afterend', appEditor(a)); t.disabled = true;
       } else if (act === 'app-cancel') { drawApps(); }
+      else if (act === 'logo-find') {
+        const form = t.closest('form');
+        const box = $('[data-logos]', form);
+        const q = form.elements.name.value;
+        if (!q.trim()) { toast(el, 'Type the app\'s name first'); return; }
+        box.hidden = false; box.innerHTML = '<p class="hw-muted hw-small-text">Looking…</p>';
+        const names = await findLogos(q).catch((err) => { fail(err); return []; });
+        box.innerHTML = names.length
+          ? `<p class="hw-muted hw-small-text">Tap one to use it. Logos from the open Dashboard Icons set.</p><div class="hw-logo-grid">${names.map((n) => `<button type="button" class="hw-logo" data-act="logo-pick" data-logo="${esc(n)}" title="${esc(n)}"><img src="${esc(logo(n))}" alt="" loading="lazy" width="40" height="40"><span>${esc(n)}</span></button>`).join('')}</div>`
+          : `<p class="hw-muted hw-small-text">No logo matches “${esc(q)}”. Try a shorter name, or pick a picture.</p>`;
+      } else if (act === 'logo-pick') {
+        const form = t.closest('form');
+        const r = await fetch(logo(t.dataset.logo), { credentials: 'same-origin' });
+        if (!r.ok) { fail(new Error('Could not load that logo')); return; }
+        const blob = await r.blob();
+        form.dataset.icon = await iconData(new File([blob], 'logo.png', { type: 'image/png' }));
+        form.elements.icon.value = '';
+        $$('.hw-logo', form).forEach((b) => b.classList.toggle('on', b === t));
+        toast(el, 'Logo ready; save to use it');
+      }
       else if (act === 'app-token') {
         const aid = t.closest('[data-app-form]').dataset.appForm;
         const a = ov.apps.find((x) => x.id === aid);
         if (!await ask(`Make a new token for ${a.name}? The old token stops working at once.`)) return;
         const r = await call('POST', `/apps/${aid}/token`, {});
-        await loadOverview(); drawApps(); showToken(r.token, a.name);
+        await loadOverview(); drawApps(); showToken(r.token, a.name, aid);
       } else if (act === 'app-delete') {
         const aid = t.closest('[data-app-form]').dataset.appForm;
         const a = ov.apps.find((x) => x.id === aid);
@@ -783,7 +834,7 @@ export function mountAlerts(el, opts) {
         const mute = f.get('mute');
         if (mute === '0') b.muted_until = null; else if (mute) b.muted_until = Date.now() + Number(mute) * 1000;
         if (form.dataset.appForm) { await call('PATCH', `/apps/${form.dataset.appForm}`, b); await loadOverview(); drawApps(); }
-        else { const r = await call('POST', '/apps', b); await loadOverview(); drawApps(); showToken(r.token, r.app.name); }
+        else { const r = await call('POST', '/apps', b); await loadOverview(); drawApps(); showToken(r.token, r.app.name, r.app.id); }
       } else if (form.dataset.personForm !== undefined) {
         const f = new FormData(form);
         const b = { name: f.get('name').trim() };

@@ -1236,6 +1236,7 @@ function showAlerts(hash) {
   const view = mountAlerts($('.hw-host', main), {
     request: howlRequest,
     image: (att) => `/api/v1/alerts/i/${att}`,
+    logo: (name) => `/api/v1/alerts/logo/${name}`,
     sound: () => null,
     tab: m[1] || 'alerts',
     deviceName: IN_APP ? 'iPhone' : 'Dogear',
