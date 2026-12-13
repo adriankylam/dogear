@@ -7,8 +7,10 @@ name: App Store screenshots
 on:
   workflow_dispatch:
 
+# contents: write only to keep a copy of the pictures on the app-store-screenshots branch
+# (easier to fetch than the artifact zip).
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   shots:
@@ -78,6 +80,15 @@ jobs:
           shot 06-page-dark dark -dogearOpen pg00000001
           rm shots/00-warmup.png
           sips -g pixelWidth -g pixelHeight shots/*.png
+      - name: Keep a copy on the app-store-screenshots branch
+        run: |
+          cd shots
+          git init -q -b app-store-screenshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898231+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "App Store screenshots from run ${{ github.run_number }} (${{ github.sha }})"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" app-store-screenshots
       - uses: actions/upload-artifact@v7
         with:
           name: dogear-screenshots
