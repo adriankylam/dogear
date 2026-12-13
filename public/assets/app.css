@@ -997,4 +997,6 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
   .fd-ptools .fd-seg { padding: 2px; }
   .fd-ptools .fd-seg button { width: 46px; height: 24px; border-radius: 12px; }
   .fd-ptools .fd-seg svg { width: 15px; height: 15px; }
+  .fd-ptools > .fd-circ { width: 30px; height: 30px; }
+  .fd-ptools > .fd-circ svg { width: 16px; height: 16px; }
 }
