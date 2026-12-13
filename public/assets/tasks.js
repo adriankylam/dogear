@@ -491,6 +491,8 @@ function render() {
   const total = sections.reduce((n, s) => n + s.tasks.length, 0);
   const hasInside = view === 'inbox' ? tasks.projectList().length > 0 : view === 'p' ? tasks.children(param).length > 0 : false;
   const defaults = sections.find((s) => s.add)?.add || {};
+  // Collections inside this one, as rows (phones and the iPhone app have no sidebar).
+  const kidsHere = view === 'inbox' ? tasks.children(null) : view === 'p' ? tasks.children(param) : [];
   const p = info.project;
   const secHtml = (s, i) => `<section class="tk-sec${s.compact ? ' compact' : ''}${board ? ' tk-column' : ''}" data-sec="${i}">
         ${s.title || (board && i === 0) ? `<h2 class="tk-sec-title${s.overdue ? ' overdue' : ''}">${s.link ? `<a href="#/tasks/p/${esc(s.link)}"><span class="tk-dot" data-c="${esc(tasks.projects.get(s.link)?.color || 'gray')}"></span> ${esc(s.title)}</a>` : `<span>${esc(s.title || (board ? 'No section' : ''))}</span>`}${s.action || ''}${s.sectionId ? `<button type="button" class="icon-btn small" data-act="secmenu" data-section="${esc(s.sectionId)}" aria-label="Section options">${ICONS.dots}</button>` : ''}</h2>` : ''}
@@ -500,6 +502,7 @@ function render() {
       </section>`;
   const canSection = (view === 'p' || view === 'inbox') && opts.group === 'section';
   el.innerHTML = `<div class="de-panel tk-panel${board ? ' tk-wide' : ''}">
+      ${view === 'p' && p ? (() => { const up = p.parent_id && tasks.projects.get(p.parent_id); return `<a class="tk-up" href="#/tasks/${up ? `p/${esc(up.id)}` : 'inbox'}">‹ ${esc(up ? up.name : 'Inbox')}</a>`; })() : ''}
       <header class="tk-head"><h1>${info.icon ? `<span>${info.icon}</span> ` : p ? `<span class="tk-dot big" data-c="${esc(p.color || 'gray')}"></span> ` : ''}${esc(info.title)}</h1>
         <div class="tk-head-tools">
           ${hasInside && !board ? `<button type="button" class="btn ghost small" data-act="nested" aria-pressed="${nestedShown(here)}" title="Show the tasks of the collections inside this one">${nestedShown(here) ? 'Hide sub-collection tasks' : 'Show sub-collection tasks'}</button>` : ''}
@@ -512,6 +515,7 @@ function render() {
       ${quickAddHtml(defaults)}
       ${board ? `<div class="tk-board">${sections.map(secHtml).join('')}<section class="tk-column tk-newcol"><button type="button" class="tk-addday" data-act="addsection">${ICONS.plus} Add section</button></section></div>`
         : `${sections.map(secHtml).join('')}${canSection ? `<button type="button" class="tk-addday tk-addsection" data-act="addsection">${ICONS.plus} Add section</button>` : ''}`}
+      ${(view === 'inbox' || view === 'p') && !board && kidsHere.length ? `<section class="tk-sec tk-subcols"><h2 class="tk-sec-title"><span>Collections</span></h2><ul class="tk-list">${kidsHere.map((c) => `<li class="tk-item"><a class="tk-subcol" href="#/tasks/p/${esc(c.id)}"><span class="tk-dot" data-c="${esc(c.color || 'gray')}"></span><span>${esc(c.name)}</span><small>${tasks.open((t) => t.project_id === c.id).length || ''}</small></a></li>`).join('')}</ul></section>` : ''}
       ${view === 'f' && info.filter ? `<p class="muted small tk-filter-q"><code>${esc(info.filter.query)}</code>${mounted.filterError ? ` · <span class="tk-bad">${esc(mounted.filterError)}</span>` : ''}</p>` : ''}
       ${!total && view !== 'main' && !board && !tasks.sectionsOf(here).length ? `<div class="tk-empty muted">No tasks here yet. Type one above: try <i>Call the bank tomorrow 10am p1</i>.</div>` : ''}
     </div>`;

@@ -115,10 +115,13 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
 }
 
-/// The editor screen: the shared web view, full screen.
+/// The editor screen: the shared web view, full screen. There is one web view, so the screen
+/// that is showing (its tab is the selected one) holds it; switching tabs moves it across.
 struct EditorView: UIViewRepresentable {
     let route: String?
+    var tab: AppTab = .browse
     @EnvironmentObject var session: Session
+    @ObservedObject private var tabs = TabState.shared
 
     func makeUIView(context: Context) -> UIView {
         let host = UIView()
@@ -128,8 +131,13 @@ struct EditorView: UIViewRepresentable {
 
     func updateUIView(_ host: UIView, context: Context) {
         guard let link = session.link else { return }
+        let active = tabs.selected == tab
+        defer { context.coordinator.active = active }
+        guard active else { return }
         let web = WebHost.shared
         web.configure(link: link, session: session, route: route)
+        // Coming back to this tab: show its screen again (another tab may have moved the editor on).
+        if !context.coordinator.active { context.coordinator.shown = nil }
         if web.webView.superview !== host {
             web.webView.removeFromSuperview()
             web.webView.translatesAutoresizingMaskIntoConstraints = false
@@ -148,7 +156,7 @@ struct EditorView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var shown: String? }
+    final class Coordinator { var shown: String?; var active = false }
 }
 
 /// Serves the bundled web app, the shared stylesheet (live, with an offline copy) and proxies

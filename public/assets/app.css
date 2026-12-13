@@ -697,3 +697,13 @@ html[data-shell="ios"][data-theme="dark"] { --ios-bg: #000; }
 @media (prefers-color-scheme: dark) { html[data-shell="ios"]:not([data-theme="light"]) { --ios-bg: #000; } }
 html[data-shell="ios"] body, html[data-shell="ios"] .de-main { background: var(--ios-bg); }
 .tk-note { margin: 6px 4px 2px; }
+
+/* Collections inside a collection, listed under its tasks: only where there's no sidebar. */
+.tk-subcols { display: none; }
+@media (max-width: 800px) { .tk-subcols { display: block; } }
+html[data-shell="ios"] .tk-subcols { display: block; }
+.tk-subcol { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 2px; color: inherit; text-decoration: none; }
+.tk-subcol small { margin-left: auto; color: var(--mini-muted); }
+.tk-up { display: none; font-size: 14px; color: var(--mini-accent); text-decoration: none; margin: 2px 0 0; }
+@media (max-width: 800px) { .tk-up { display: inline-block; } }
+html[data-shell="ios"] .tk-up { display: inline-block; }

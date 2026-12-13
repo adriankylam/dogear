@@ -57,7 +57,7 @@ struct RootView: View {
         if session.link == nil {
             PairView()
         } else {
-            PagesView()
+            MainTabs()
         }
     }
 }

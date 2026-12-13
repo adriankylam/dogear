@@ -70,9 +70,10 @@ struct PagesView: View {
                     }
                 } else {
                     Section("Tasks") {
-                        // The main list (overdue, today and coming up), then the Inbox with its collections.
-                        NavigationLink(value: "#/tasks") { Label("My tasks", systemImage: "checklist") }
-                        NavigationLink(value: "#/tasks/inbox") { Label("Inbox and collections", systemImage: "tray") }
+                        // My tasks and the Inbox are tabs; the rest of the task screens are here.
+                        NavigationLink(value: "#/tasks/filters") { Label("Filters and labels", systemImage: "line.3.horizontal.decrease.circle") }
+                        NavigationLink(value: "#/tasks/done") { Label("Done", systemImage: "checkmark.seal") }
+                        NavigationLink(value: "#/tasks/progress") { Label("Progress", systemImage: "chart.bar") }
                     }
                     let favs = visible.filter(\.isFavourite).sorted { $0.displayTitle < $1.displayTitle }
                     if !favs.isEmpty {
@@ -145,9 +146,15 @@ struct PagesView: View {
         .onAppear {
             if !started {
                 started = true
-                if actions.pending == nil, let route = (StartScreen(rawValue: start) ?? .standard).route { path = [route] }
+                // Task start screens are tabs (MainTabs); here only "Last page I had open".
+                if actions.pending == nil, StartScreen(rawValue: start) == .last,
+                   let route = StartScreen.last.route { path = [route] }
             }
             runPending()
+            // A page asked for before this tab first showed (a notification or a link).
+            if let route = session.openRoute, route != "#/tasks", route != "#/tasks/inbox" {
+                path = [route]; session.openRoute = nil
+            }
         }
         .onChange(of: actions.pending) { _, _ in runPending() }
         .onChange(of: path) { _, now in
@@ -157,7 +164,9 @@ struct PagesView: View {
             }
         }
         .onChange(of: session.openRoute) { _, route in
-            if let route { path = [route]; session.openRoute = nil }
+            // MainTabs takes the task lists; any other route (a page) opens here.
+            guard let route, route != "#/tasks", route != "#/tasks/inbox" else { return }
+            path = [route]; session.openRoute = nil
         }
     }
 
@@ -170,12 +179,14 @@ struct PagesView: View {
         showSettings = false
         switch action {
         case QuickActions.note:
+            TabState.shared.selected = .browse
             path = []
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { capturing = true }
         case QuickActions.task:
+            TabState.shared.selected = .browse
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { addingTask = true }
         case QuickActions.today:
-            path = ["#/tasks"]
+            TabState.shared.selected = .tasks
         default:
             break
         }
