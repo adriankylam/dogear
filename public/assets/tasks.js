@@ -442,7 +442,7 @@ function render() {
     const todays = tasks.open((t) => when(t) === d && !t.parent_id).sort(byDue);
     const inboxN = tasks.open((t) => !t.due && !t.deadline && !t.parent_id).length;
     sections.push({ title: `Today · ${dayLabel(d)}`, tasks: todays, add: { due: d }, addIn: true, zone: { due: d },
-      note: todays.length || overdue.length ? '' : `Nothing due today.${inboxN ? ` <a href="#/tasks/inbox">${inboxN} task${inboxN === 1 ? '' : 's'} without a date</a> wait in the Inbox and collections.` : ''}` });
+      note: todays.length || overdue.length ? '' : `Nothing due today.${inboxN ? ' Your other tasks are below.' : ''}` });
     for (let i = 1; i < 14; i++) {
       const day = addDays(d, i);
       const list = tasks.open((t) => when(t) === day && !t.parent_id).sort(byDue);
@@ -450,6 +450,13 @@ function render() {
     }
     const later = tasks.open((t) => when(t) && when(t) >= addDays(d, 14) && !t.parent_id).sort(byDue);
     if (later.length) sections.push({ title: 'Later', tasks: later });
+    // A clear day: show everything else too (tasks with no date), Inbox first, then by collection.
+    if (!todays.length && !overdue.length && inboxN) {
+      const order = new Map(tasks.flatTree().map(({ p }, i) => [p.id, i]));
+      const rest = tasks.open((t) => !t.due && !t.deadline && !t.parent_id)
+        .sort((a, b) => ((a.project_id ? order.get(a.project_id) ?? 1e6 : -1) - (b.project_id ? order.get(b.project_id) ?? 1e6 : -1)) || byPos(a, b));
+      sections.push({ title: 'No date', tasks: rest });
+    }
   } else if (view === 'inbox' || view === 'p') {
     const base = here ? { project_id: here } : {};
     // Who can be given tasks here (for +name in quick add and the "Given to" menu).
