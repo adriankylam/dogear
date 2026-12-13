@@ -80,6 +80,7 @@ enum Reminders {
             // Offline: schedule from what's kept.
         }
         await schedule(stored)
+        await Badge.refresh(link: link)
         return true
     }
 
