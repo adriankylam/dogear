@@ -200,6 +200,12 @@ export const hubRoutes = {
     } catch (e) { return pawsFail(e); }
   },
   // Full article text from the original page (Paws fetches it once and keeps it).
+  // Pull to refresh: Paws checks every feed not fetched in the last 5 minutes.
+  'POST /api/v1/feeds/refresh': async (req, env) => {
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
+    if (typeof env.PAWS.refresh !== 'function') return json({ ok: true, queued: 0 });
+    try { const r = await env.PAWS.refresh(); return json({ ok: !!(r && r.ok), queued: (r && r.queued) || 0 }); } catch (e) { return pawsFail(e); }
+  },
   'POST /api/v1/feeds/item/:id/full': async (req, env, ctx, { id }) => {
     if (!env.PAWS || typeof env.PAWS.full !== 'function') return notSetUp('Paws', 'deploy Paws with PawsReader.full');
     if (!/^\d{1,15}$/.test(id)) return error(404, 'not_found', 'No such article');

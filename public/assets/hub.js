@@ -492,8 +492,9 @@ export function mountFeeds(el, rest = '') {
     const searchOpen = listEl.dataset.search === '1';
     const keepScroll = listEl.scrollTop;
     listEl.innerHTML = `<div class="fd-phead"><a class="fd-circ" href="#/feeds/sources" aria-label="Feeds and folders">${ICON.back}</a>
-        <div class="fd-ptitle"><b>${esc(title)}</b><small>${esc(sub)}</small></div>
+        <div class="fd-ptitle"><b>${esc(title)}</b><small>${esc(feedsState.refreshing ? 'Checking for new articles…' : sub)}</small></div>
         <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button></div>
+      <div class="fd-ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="fd-ptr-bg" cx="12" cy="12" r="9"/><circle class="fd-ptr-arc" cx="12" cy="12" r="9" pathLength="100"/></svg></div>
       <div class="fd-psearch"${searchOpen ? '' : ' hidden'}><input type="search" placeholder="Search these articles" value="${esc(query)}" aria-label="Search these articles"></div>
       <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? '<button type="button" class="btn ghost fd-more-btn" data-act="fd-loadmore">Load more</button>' : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty"><p>🎉</p><p>${show === 'unread' ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>
       <div class="fd-ptools"><button type="button" class="fd-circ fd-float" data-act="fd-markall" aria-label="Mark all as read">${ICON.check}</button>
@@ -504,13 +505,17 @@ export function mountFeeds(el, rest = '') {
     bindSwipes();
   }
   function setShow(v) {
+    // Leaving this filter: next time it's shown it starts fresh (read articles gone from Unread).
+    if (stream) feedsState.lists.delete(key());
     setPref('starredOnly', v === 'starred');
     if (v !== 'starred') setPref('unreadOnly', v === 'unread');
     if (!stream) { drawSources(); return; }
     if (stream === 'starred' && v !== 'starred') { location.hash = '#/feeds'; return; }
     if (stream === 'all' && v === 'starred') { location.hash = listHash('starred'); return; }
-    // Switching back shows the list as it was (read articles included); no reload.
-    drawList(); if (!items()) loadList();
+    // Read articles stay in the Unread list while you read through it; switching to another
+    // filter and back starts it fresh, so the ones you've read are gone.
+    feedsState.lists.delete(key());
+    drawList(); loadList();
   }
 
   // Desktop rows look like Paws' list: site icon, one-line title, folder pill; source | time |
@@ -703,10 +708,12 @@ export function mountFeeds(el, rest = '') {
     const { list } = neighbours();
     const i = (items() ? items().items : []).indexOf(it);
     menu(anchor, [
-      { label: it.read ? 'Mark unread' : 'Mark read', icon: it.read ? ICON.unread : ICON.read, onClick: () => setRead(it, !it.read) },
-      { label: it.starred ? 'Unstar' : 'Star', icon: ICONS.star, onClick: () => setStar(it, !it.starred) },
+      // The mark-all options come first (Adrian uses them most).
       { label: 'Mark all above as read', icon: ICON.up, onClick: () => markMany((items() || { items: [] }).items.slice(0, i), true) },
       { label: 'Mark all below as read', icon: ICON.down, onClick: () => markMany((items() || { items: [] }).items.slice(i + 1), true) },
+      '-',
+      { label: it.read ? 'Mark unread' : 'Mark read', icon: it.read ? ICON.unread : ICON.read, onClick: () => setRead(it, !it.read) },
+      { label: it.starred ? 'Unstar' : 'Star', icon: ICONS.star, onClick: () => setStar(it, !it.starred) },
       '-',
       it.url ? { label: 'Open the original', icon: ICONS.open, onClick: () => window.open(it.url, '_blank', 'noopener') } : null,
       it.url ? { label: 'Copy link', icon: ICONS.link, onClick: () => navigator.clipboard.writeText(it.url).then(() => toast('Link copied'), fail) } : null,
@@ -825,14 +832,29 @@ export function mountFeeds(el, rest = '') {
     if (src && !['all', 'today', 'starred'].includes(src.dataset.stream)) { e.preventDefault(); feedMenu({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY, width: 0, height: 0 }, src.dataset.stream); }
   };
   // Long press = the same menus on touch.
-  let pressT = 0;
+  // Quick (350 ms) and only cancelled by a real move, not finger wobble; the row shows it's held.
+  let pressT = 0, pressAt = null, pressEl = null;
   const onTouchStart = (e) => {
     const t = e.target.closest('.fd-row, .fd-src[data-stream]');
     if (!t) return;
     const touch = e.touches[0];
-    pressT = setTimeout(() => { t.addEventListener('click', (ev) => ev.preventDefault(), { once: true, capture: true }); onContext({ target: t, clientX: touch.clientX, clientY: touch.clientY, preventDefault() {} }); }, 520);
+    pressAt = { x: touch.clientX, y: touch.clientY }; pressEl = t;
+    t.classList.add('fd-held');
+    pressT = setTimeout(() => {
+      pressAt = null; t.classList.remove('fd-held');
+      if (navigator.vibrate) navigator.vibrate(10);
+      t.addEventListener('click', (ev) => ev.preventDefault(), { once: true, capture: true });
+      onContext({ target: t, clientX: touch.clientX, clientY: touch.clientY, preventDefault() {} });
+    }, 350);
   };
-  const cancelPress = () => clearTimeout(pressT);
+  const cancelPress = (e) => {
+    if (e && e.type === 'touchmove' && pressAt) {
+      const m = e.touches[0];
+      if (Math.abs(m.clientX - pressAt.x) < 10 && Math.abs(m.clientY - pressAt.y) < 10) return;
+    }
+    clearTimeout(pressT); pressAt = null;
+    if (pressEl) { pressEl.classList.remove('fd-held'); pressEl = null; }
+  };
   const onKey = (e) => {
     if (e.target.closest('input, textarea, [contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey) return;
     const it = articleId && feedsState.byId.get(articleId);
@@ -873,6 +895,57 @@ export function mountFeeds(el, rest = '') {
     if (dx > Math.min(110, window.innerWidth * 0.28)) location.hash = backHash();
     else pane.style.transform = '';
   };
+  // Pull down at the top of the phone list to refresh. A ring fills in as you pull; let go
+  // once it's full and Paws checks the feeds, then the list reloads.
+  let pull = null;
+  const PULL_AT = 64;
+  const ptrParts = () => ({ ring: $('.fd-ptr', listEl), body: $('.fd-items', listEl) });
+  const setPull = (d, anim) => {
+    const { ring, body } = ptrParts();
+    if (!ring || !body) return;
+    for (const n of [ring, body]) n.style.transition = anim ? 'transform .2s ease-out, opacity .2s' : 'none';
+    body.style.transform = d ? `translateY(${d}px)` : '';
+    ring.style.transform = `translateY(${Math.min(d, PULL_AT) - 34}px)`;
+    ring.style.opacity = d ? '1' : '0';
+    ring.style.setProperty('--fill', String(Math.min(100, Math.round((d / PULL_AT) * 100))));
+  };
+  async function refreshFeeds() {
+    if (feedsState.refreshing) return;
+    feedsState.refreshing = true;
+    const { ring } = ptrParts();
+    if (ring) ring.classList.add('spin');
+    const small = $('.fd-ptitle small', listEl); if (small) small.textContent = 'Checking for new articles…';
+    try {
+      await api('POST', '/api/v1/feeds/refresh', {}).catch(() => {});
+      // Paws fetches through its queue; give it a moment, then load the list again.
+      await new Promise((r) => setTimeout(r, 2500));
+      for (const k of [...feedsState.lists.keys()]) if (k !== key()) feedsState.lists.delete(k);
+      await Promise.all([loadSubs(true).catch(() => {}), loadList()]);
+    } finally {
+      feedsState.refreshing = false;
+      if (alive) { drawList(); setPull(0, true); }
+    }
+  }
+  const onPullStart = (e) => {
+    if (!PHONE() || !stream || articleId || feedsState.refreshing || !listEl.contains(e.target) || listEl.scrollTop > 0 || e.touches[0].clientX < 24) return;
+    pull = { y: e.touches[0].clientY, d: 0 };
+  };
+  const onPullMove = (e) => {
+    if (!pull) return;
+    const dy = e.touches[0].clientY - pull.y;
+    if (dy <= 0 || listEl.scrollTop > 0) { if (pull.d) setPull(0, false); pull.d = 0; return; }
+    pull.d = Math.min(130, dy * 0.55);
+    setPull(pull.d, false);
+  };
+  const onPullEnd = () => {
+    if (!pull) return;
+    const { d } = pull; pull = null;
+    if (d >= PULL_AT) { setPull(52, true); refreshFeeds(); } else setPull(0, true);
+  };
+  el.addEventListener('touchstart', onPullStart, { passive: true });
+  el.addEventListener('touchmove', onPullMove, { passive: true });
+  el.addEventListener('touchend', onPullEnd);
+  el.addEventListener('touchcancel', onPullEnd);
   el.addEventListener('touchstart', onEdgeStart, { passive: true });
   el.addEventListener('touchmove', onEdgeMove, { passive: true });
   el.addEventListener('touchend', onEdgeEnd);
@@ -888,6 +961,7 @@ export function mountFeeds(el, rest = '') {
   el.addEventListener('contextmenu', onContext);
   el.addEventListener('touchstart', onTouchStart, { passive: true });
   el.addEventListener('touchend', cancelPress);
+  el.addEventListener('touchcancel', cancelPress);
   el.addEventListener('touchmove', cancelPress, { passive: true });
   document.addEventListener('keydown', onKey);
   document.addEventListener('dogear:feeds', onChange);
