@@ -102,9 +102,9 @@ function renderSide() {
   const roots = store.children(null).filter((p) => !p.template);
   const scroll = $('.de-tree-wrap', side)?.scrollTop || 0;
   side.querySelector('.de-side-body').innerHTML = `
-    ${spaceSwitch()}
     ${hubNav()}
     ${taskNav()}
+    ${spaceSwitch()}
     ${favs.length ? `<section class="de-sec"><h2 class="de-sec-title">Favourites</h2><ul class="de-tree" role="tree">${favs.map((p) => treeItem(p, 0, true)).join('')}</ul></section>` : ''}
     <section class="de-sec"><h2 class="de-sec-title">Pages <button type="button" class="icon-btn tiny" data-act="newroot" aria-label="New page" title="New page">${ICONS.plus}</button></h2>
       <ul class="de-tree" role="tree" data-root="1">${roots.map((p) => treeItem(p, 0)).join('') || '<li class="de-tree-empty muted">No pages yet</li>'}</ul></section>
