@@ -704,22 +704,22 @@ export function mountFeeds(el, rest = '') {
     }, () => { it.fullHtml = false; });
   }
   // Full text for the newest unread articles is fetched ahead, a few at a time, so they can be
-  // read offline. Paws allows 10 full-text fetches a minute (opening articles shares that), so
-  // this takes at most 6, one every 10 seconds.
+  // read offline. Paws allows 30 fetches from websites a minute (copies it already has are
+  // free, and opening articles shares the rest), so this takes up to 20, one every 3 seconds.
   let aheadRunning = false;
   async function fetchAhead(list) {
     if (aheadRunning || !pref('fullText', true) || !navigator.onLine) return;
     aheadRunning = true;
     try {
-      const want = list.filter((it) => !it.read && it.url && !pictureOnly(it.html)).slice(0, 25);
-      const ids = (await fcache.missingFull(want.map((it) => it.id))).slice(0, 6);
+      const want = list.filter((it) => !it.read && it.url && !pictureOnly(it.html)).slice(0, 40);
+      const ids = (await fcache.missingFull(want.map((it) => it.id))).slice(0, 20);
       for (const id of ids) {
         if (!alive || !navigator.onLine) break;
         const it = feedsState.byId.get(id);
         if (!it || it.fullHtml) continue;
         const r = await api('POST', `/api/v1/feeds/item/${encodeURIComponent(id)}/full`, {}).catch(() => null);
         if (r && r.html) { it.fullHtml = r.html; await fcache.saveFull(id, r.html); }
-        await new Promise((res) => setTimeout(res, 10000));
+        await new Promise((res) => setTimeout(res, 3000));
       }
     } finally { aheadRunning = false; }
   }
