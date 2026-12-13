@@ -12,7 +12,7 @@ function fakeHowl() {
     calls,
     async fetch(req) {
       const u = new URL(req.url);
-      calls.push({ method: req.method, path: u.pathname, search: u.search, body: req.method === 'GET' ? null : await req.text() });
+      calls.push({ method: req.method, path: u.pathname, search: u.search, person: req.headers.get('x-howl-person'), body: req.method === 'GET' ? null : await req.text() });
       if (u.pathname === '/api/v1/i/abc.def') return new Response('PNG', { headers: { 'content-type': 'image/png' } });
       return new Response(JSON.stringify({ ok: true, path: u.pathname }), { headers: { 'content-type': 'application/json' } });
     },
@@ -35,7 +35,7 @@ test('the Alerts screen reaches Howl over the binding', async () => {
   const api = client(env);
   let r = await api('GET', '/api/v1/alerts/messages?before=9&q=disk');
   assert.equal(r.status, 200);
-  assert.deepEqual(HOWL.calls.at(-1), { method: 'GET', path: '/api/v1/messages', search: '?before=9&q=disk', body: null });
+  assert.deepEqual(HOWL.calls.at(-1), { method: 'GET', path: '/api/v1/messages', search: '?before=9&q=disk', person: null, body: null });
   r = await api('POST', '/api/v1/alerts/messages/12/ack', { device: 'web' });
   assert.equal(r.data.path, '/api/v1/messages/12/ack');
   assert.equal(HOWL.calls.at(-1).body, '{"device":"web"}');
@@ -58,15 +58,22 @@ test('no Howl binding: a clear message', async () => {
   assert.equal(r.data.code, 'not_set_up');
 });
 
-test('invited people cannot reach Alerts', async () => {
+test('invited people reach Howl as themselves', async () => {
   clearCollarCache();
-  const env = freshEnv({ COLLAR: fakeCollar(), HOWL: fakeHowl() });
+  const HOWL = fakeHowl();
+  const env = freshEnv({ COLLAR: fakeCollar(), HOWL });
   const owner = client(env);
   await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
   await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'sam@example.com', name: 'Sam', role: 'editor' });
+  await owner('GET', '/api/v1/alerts/overview');
+  assert.equal(HOWL.calls.at(-1).person, null);
   const sam = client({ ...env, DEV_EMAIL: undefined, DEV_MEMBER: 'sam@example.com' });
   clearCollarCache();
   const r = await sam('GET', '/api/v1/alerts/overview');
-  assert.equal(r.status, 403);
-  assert.equal(r.data.code, 'owner_only');
+  assert.equal(r.status, 200);
+  assert.equal(HOWL.calls.at(-1).person, 'sam@example.com');
+  // The icon badge counts Sam's own alerts.
+  await sam('GET', '/api/v1/quick/badge?parts=alerts');
+  assert.equal(HOWL.calls.at(-1).path, '/api/v1/pending');
+  assert.equal(HOWL.calls.at(-1).person, 'sam@example.com');
 });

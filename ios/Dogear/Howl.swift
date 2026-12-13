@@ -31,14 +31,12 @@ enum Howl {
         #endif
     }
 
-    static func isOwner(_ link: PairLink?) -> Bool { link?.token.hasPrefix("dg1_") ?? false }
-
     /// Asks for notifications (no prompt if already answered) and for a push token. iOS answers
     /// in AppDelegate.didRegisterForRemoteNotifications, every launch, so Howl always has the
     /// current token.
     @MainActor
     static func register(link: PairLink?) async {
-        guard isOwner(link) else { return }
+        guard link != nil else { return }
         UNUserNotificationCenter.current().setNotificationCategories(categories)
         let center = UNUserNotificationCenter.current()
         var settings = await center.notificationSettings()
@@ -51,7 +49,9 @@ enum Howl {
     }
 
     static func didRegister(token: Data) async {
-        guard let link = Keychain.load(), isOwner(link) else { return }
+        // Anyone signed in: the owner, or someone Adrian added to Howl's People (Howl turns
+        // away anyone else, and this tries again next launch).
+        guard let link = Keychain.load() else { return }
         let hex = token.map { String(format: "%02x", $0) }.joined()
         if UserDefaults.standard.string(forKey: "howl.token") == hex,
            Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: "howl.sent") < 86400 { return }
@@ -68,7 +68,7 @@ enum Howl {
 
     /// Acknowledges an emergency alert (from the notification's button).
     static func acknowledge(id: Int) async {
-        guard let link = Keychain.load(), isOwner(link) else { return }
+        guard let link = Keychain.load() else { return }
         _ = try? await APIClient(link: link).request("POST", "alerts/messages/\(id)/ack", json: ["device": link.name])
     }
 

@@ -1224,11 +1224,13 @@ function showHub(hash) {
   markActive();
 }
 
-// ---------- Alerts (Howl, owner only; src/alerts.js proxies to the howl Worker) ----------
+// ---------- Alerts (Howl; src/alerts.js proxies to the howl Worker) ----------
+// The owner always has Alerts. Someone else has them once Adrian adds them to Howl's People
+// (howlKnown turns true when Howl answers for them).
+let howlKnown = false;
 const howlRequest = (method, path, body) => api(method, `/api/v1/alerts${path}`, body);
 function showAlerts(hash) {
   closeCurrent();
-  if (!store.isOwner) { location.hash = '#/tasks'; return; }
   const m = /^\/alerts(?:\/(send|apps|devices|settings))?/.exec(hash) || [];
   main.innerHTML = `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs">${IN_APP ? '<a class="de-crumb" href="#/home">🏠 Home</a><span class="de-crumb-sep">/</span>' : ''}<span class="de-crumb">🔔 Alerts</span></nav></div><div class="hw-host"></div>`;
   const view = mountAlerts($('.hw-host', main), {
@@ -1247,9 +1249,13 @@ function showAlerts(hash) {
 }
 let badgeAt = 0;
 function refreshAlertBadge() {
-  if (!store.isOwner || Date.now() - badgeAt < 120000) return;
+  if (Date.now() - badgeAt < 120000) return;
   badgeAt = Date.now();
-  howlRequest('GET', '/pending').then((r) => setAlertBadge(r.unread || 0)).catch(() => {});
+  howlRequest('GET', '/pending').then((r) => {
+    const n = r.unread || 0;
+    if (!store.isOwner && !howlKnown) { howlKnown = true; renderSideSoon(); setTimeout(() => setAlertBadge(n), 250); }
+    setAlertBadge(n);
+  }).catch(() => {});
 }
 function setAlertBadge(n) {
   $$('[data-nav="alerts"] .hw-badge', side).forEach((b) => { b.textContent = n > 99 ? '99+' : String(n); b.hidden = !n; });
@@ -1275,7 +1281,11 @@ function alertsCard(host) {
   };
 }
 function hubNav() {
-  if (!store.isOwner) return '';
+  if (!store.isOwner) {
+    return howlKnown ? `<section class="de-sec"><ul class="de-side-links de-hub-nav">
+      <li><a href="#/alerts" data-nav="alerts"><span class="hb-nav-ic">${HUB_ICONS.bell}</span><span>Alerts</span><span class="hw-badge" hidden></span></a></li>
+    </ul></section>` : '';
+  }
   return `<section class="de-sec"><ul class="de-side-links de-hub-nav">
       <li><a href="#/home" data-nav="home">${ICONS.home}<span>Home</span></a></li>
       <li><a href="#/feeds" data-nav="feeds"><span class="hb-nav-ic">${HUB_ICONS.feeds}</span><span>Feeds</span></a></li>

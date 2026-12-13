@@ -1,13 +1,21 @@
-// Howl alerts inside Dogear (owner only: /api/v1/alerts/* is not in worker.js MEMBER_PATHS).
-// Everything under /api/v1/alerts/ goes to Howl's owner API over the HOWL service binding
-// (howl's HowlApp entrypoint), so the web Alerts screen and the iPhone app (which also signs
-// up for push here: POST /api/app/v1/alerts/devices/ios) need no Howl sign-in of their own.
+// Howl alerts inside Dogear. Everything under /api/v1/alerts/ goes to Howl's API over the
+// HOWL service binding (howl's HowlApp entrypoint), so the web Alerts screen and the iPhone app
+// (which also signs up for push here: POST /api/app/v1/alerts/devices/ios) need no Howl sign-in
+// of their own. The owner gets everything. Anyone else signed in to Dogear is named to Howl by
+// email (x-howl-person); Howl lets them see only their own alerts, devices and key, and only if
+// Adrian added them to Howl's People.
+export function howlHeaders(ctx) {
+  const headers = { 'content-type': 'application/json' };
+  const email = ctx && ctx.member ? String(ctx.member.email || (String(ctx.who || '').includes('@') ? ctx.who : '')).toLowerCase() : '';
+  if (ctx && ctx.member) headers['x-howl-person'] = email || 'unknown@invalid';
+  return headers;
+}
 import { error } from './lib/http.js';
 
 async function proxy(req, env, ctx, params, url) {
   if (!env.HOWL) return error(503, 'not_set_up', 'Howl is not connected yet: deploy the howl Worker, then Dogear again');
   const rest = url.pathname.slice('/api/v1/alerts'.length);
-  const init = { method: req.method, headers: { 'content-type': 'application/json' } };
+  const init = { method: req.method, headers: howlHeaders(ctx) };
   if (!['GET', 'HEAD'].includes(req.method)) init.body = await req.text();
   let res;
   try {

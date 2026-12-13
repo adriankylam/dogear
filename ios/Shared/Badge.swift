@@ -16,8 +16,8 @@ enum BadgePart: String, CaseIterable, Identifiable {
         case .alerts: return "Unread Howl alerts"
         }
     }
-    /// Feeds and Howl are the owner's only.
-    var ownerOnly: Bool { self != .tasks }
+    /// Feeds are the owner's only (Howl alerts are each person's own).
+    var ownerOnly: Bool { self == .feeds }
 }
 
 enum Badge {

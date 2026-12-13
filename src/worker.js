@@ -125,7 +125,7 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
 
 // What invited people can use: their pages, tasks and spaces (all checked per space). The
 // rest (devices, API keys, imports, reminders, Park and Bone, health) stays the owner's.
-const MEMBER_PATHS = /^\/api\/v1\/(time|tree|pages(\/.*)?|contents|search|files(\/[^/]+)?|trash\/empty|history\/[^/]+|spaces(\/.*)?|tasks(\/batch)?|export|devices(\/[^/]+)?|quick\/.*)$/;
+const MEMBER_PATHS = /^\/api\/v1\/(time|tree|pages(\/.*)?|contents|search|files(\/[^/]+)?|trash\/empty|history\/[^/]+|spaces(\/.*)?|tasks(\/batch)?|export|devices(\/[^/]+)?|quick\/.*|alerts\/.*)$/;
 
 const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
 
