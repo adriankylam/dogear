@@ -752,9 +752,16 @@ export function mountFeeds(el, rest = '') {
       '-',
       it.url ? { label: 'Open the original', icon: ICONS.open, onClick: () => window.open(it.url, '_blank', 'noopener') } : null,
       it.url ? { label: 'Copy link', icon: ICONS.link, onClick: () => navigator.clipboard.writeText(it.url).then(() => toast('Link copied'), fail) } : null,
-      { label: `More from ${it.feedTitle || 'this feed'}`, icon: ICON.feeds, onClick: () => go(it.feed) },
+      { label: 'Add to my to-dos', icon: ICONS.check || ICON.check, onClick: () => addTodo(it) },
     ].filter(Boolean), { align: 'end' });
     void list;
+  }
+  // A to-do in Dogear's Inbox with the article's title, and its link in the notes.
+  async function addTodo(it) {
+    try {
+      await api('POST', '/api/v1/quick/tasks', { title: it.title, notes: it.url || '' });
+      toast('Added to your to-dos');
+    } catch (err) { fail(err); }
   }
   function sizeMenu(anchor) {
     const set = (v) => () => { setPref('size', v); wrap.dataset.size = v; };
