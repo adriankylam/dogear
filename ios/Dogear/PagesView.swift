@@ -10,7 +10,6 @@ struct PagesView: View {
     @State private var capturing = false
     @State private var problem: String?
     @State private var addingTask = false
-    @State private var showSettings = false
     @State private var started = false
     @ObservedObject private var actions = QuickActions.shared
     @AppStorage(Prefs.start) private var start = StartScreen.standard.rawValue
@@ -109,11 +108,6 @@ struct PagesView: View {
             .searchable(text: $query, prompt: "Find a page")
             .refreshable { await refresh() }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // Straight to Settings (the full editor and unlinking are in there too).
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
-                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { capturing = true } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("New note")
@@ -135,11 +129,6 @@ struct PagesView: View {
             }
             .sheet(isPresented: $addingTask) {
                 AddTaskView { _ in addingTask = false }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView { route in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { path = [route] }
-                }
             }
         }
         .task { await refresh() }
@@ -176,7 +165,6 @@ struct PagesView: View {
         actions.pending = nil
         capturing = false
         addingTask = false
-        showSettings = false
         switch action {
         case QuickActions.note:
             TabState.shared.selected = .browse

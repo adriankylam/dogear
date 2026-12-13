@@ -5,7 +5,7 @@ import SwiftUI
 /// get My tasks, Inbox and Notes (Home, Feeds and Shopping are the owner's own).
 /// Web screens have no back button; the tab bar moves between them. The order is set in Settings.
 enum AppTab: String, Hashable, Identifiable {
-    case home, tasks, inbox, feeds, shop, browse
+    case home, tasks, inbox, feeds, shop, browse, settings
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -15,6 +15,7 @@ enum AppTab: String, Hashable, Identifiable {
         case .feeds: return "Feeds"
         case .shop: return "Shopping"
         case .browse: return "Notes"
+        case .settings: return "Settings"
         }
     }
     var icon: String {
@@ -25,6 +26,7 @@ enum AppTab: String, Hashable, Identifiable {
         case .feeds: return "dot.radiowaves.up.forward"
         case .shop: return "cart"
         case .browse: return "square.grid.2x2"
+        case .settings: return "gearshape"
         }
     }
     /// The web screen a tab shows (Notes is the native page list).
@@ -35,28 +37,40 @@ enum AppTab: String, Hashable, Identifiable {
         case .inbox: return "#/tasks/inbox"
         case .feeds: return "#/feeds"
         case .shop: return "#/shop"
-        case .browse: return ""
+        case .browse, .settings: return ""
         }
     }
 }
 
-/// The tab bar's order, set in Settings > Tab order and kept on this iPhone as "home,tasks,...".
-/// Tabs this person doesn't have are left out; tabs missing from the saved order go at the end.
+/// The tab bar's order and which tabs show, set in Settings > Tabs and kept on this iPhone as
+/// "home,tasks,-feeds,..." (a leading "-" hides that tab). Tabs this person doesn't have are left
+/// out; tabs missing from the saved order go at the end, shown. Settings can't be hidden.
 enum TabLayout {
-    static let owner: [AppTab] = [.home, .tasks, .feeds, .shop, .browse]
-    static let member: [AppTab] = [.tasks, .inbox, .browse]
+    static let owner: [AppTab] = [.home, .tasks, .feeds, .shop, .browse, .settings]
+    static let member: [AppTab] = [.tasks, .inbox, .browse, .settings]
 
-    static func order(_ saved: String, owner isOwner: Bool) -> [AppTab] {
+    /// Every tab this person has, in order, with whether it shows.
+    static func all(_ saved: String, owner isOwner: Bool) -> [(tab: AppTab, shown: Bool)] {
         let allowed = isOwner ? owner : member
-        var out: [AppTab] = []
+        var out: [(tab: AppTab, shown: Bool)] = []
         for part in saved.split(separator: ",") {
-            if let t = AppTab(rawValue: String(part)), allowed.contains(t), !out.contains(t) { out.append(t) }
+            let hidden = part.hasPrefix("-")
+            if let t = AppTab(rawValue: String(hidden ? part.dropFirst() : part)), allowed.contains(t), !out.contains(where: { $0.tab == t }) {
+                out.append((t, !hidden || t == .settings))
+            }
         }
-        for t in allowed where !out.contains(t) { out.append(t) }
+        for t in allowed where !out.contains(where: { $0.tab == t }) { out.append((t, true)) }
         return out
     }
 
-    static func save(_ tabs: [AppTab]) -> String { tabs.map(\.rawValue).joined(separator: ",") }
+    /// The tabs that show, in order.
+    static func order(_ saved: String, owner isOwner: Bool) -> [AppTab] {
+        all(saved, owner: isOwner).filter(\.shown).map(\.tab)
+    }
+
+    static func save(_ tabs: [(tab: AppTab, shown: Bool)]) -> String {
+        tabs.map { ($0.shown || $0.tab == .settings ? "" : "-") + $0.tab.rawValue }.joined(separator: ",")
+    }
 }
 
 @MainActor
@@ -90,11 +104,15 @@ struct MainTabs: View {
             started = true
             if actions.pending != nil { pickTabForAction(); return }
             if session.openRoute != nil { open(session.openRoute); return }
+            let shown = TabLayout.order(tabOrder, owner: isOwner)
+            let pick: (AppTab) -> Void = { tabs.selected = shown.contains($0) ? $0 : (shown.first ?? .tasks) }
             switch StartScreen(rawValue: start) ?? .standard {
-            case .home: tabs.selected = isOwner ? .home : .tasks
-            case .today: tabs.selected = .tasks
+            case .home: pick(isOwner ? .home : .tasks)
+            case .today: pick(.tasks)
             case .inbox: showInbox()
-            case .pages, .last: tabs.selected = .browse
+            case .feeds: pick(isOwner ? .feeds : .tasks)
+            case .shop: pick(isOwner ? .shop : .tasks)
+            case .pages, .last: pick(.browse)
             }
         }
         .task { await Howl.register(link: session.link) }
@@ -105,6 +123,12 @@ struct MainTabs: View {
     @ViewBuilder private func page(_ tab: AppTab) -> some View {
         if tab == .browse {
             PagesView()
+        } else if tab == .settings {
+            // Settings is a tab of its own. "Open in the editor" links go to the Notes tab.
+            SettingsView(inTab: true) { route in
+                TabState.shared.selected = .browse
+                session.openRoute = route
+            }
         } else {
             EditorView(route: tab.route, tab: tab)
                 .background(Color(uiColor: .systemBackground))

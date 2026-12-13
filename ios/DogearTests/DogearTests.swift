@@ -5,10 +5,11 @@ final class PairLinkTests: XCTestCase {
     let token = "dg1_" + String(repeating: "aB3", count: 13) + "x"
 
     func testTabOrderKeepsOnlyThisPersonsTabs() {
-        XCTAssertEqual(TabLayout.order("", owner: true), [.home, .tasks, .feeds, .shop, .browse])
-        XCTAssertEqual(TabLayout.order("feeds,tasks", owner: true), [.feeds, .tasks, .home, .shop, .browse])
-        XCTAssertEqual(TabLayout.order("feeds,browse,inbox,nonsense,browse", owner: false), [.browse, .inbox, .tasks])
-        XCTAssertEqual(TabLayout.save([.shop, .home]), "shop,home")
+        XCTAssertEqual(TabLayout.order("", owner: true), [.home, .tasks, .feeds, .shop, .browse, .settings])
+        XCTAssertEqual(TabLayout.order("feeds,tasks", owner: true), [.feeds, .tasks, .home, .shop, .browse, .settings])
+        XCTAssertEqual(TabLayout.order("feeds,browse,inbox,nonsense,browse", owner: false), [.browse, .inbox, .tasks, .settings])
+        XCTAssertEqual(TabLayout.order("home,-shop,-settings", owner: true), [.home, .settings, .tasks, .feeds, .browse])
+        XCTAssertEqual(TabLayout.save([(.shop, false), (.home, true), (.settings, false)]), "-shop,home,settings")
     }
 
     func testReadsALinkCode() throws {

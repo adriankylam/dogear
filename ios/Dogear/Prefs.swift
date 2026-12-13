@@ -49,7 +49,7 @@ enum Appearance: String, CaseIterable, Identifiable {
 enum StartScreen: String, CaseIterable, Identifiable {
     // Tasks come first: the app opens on the main task list unless changed in Settings.
     // (The stored value stays "today" so earlier choices keep working.)
-    case today, home, inbox, pages, last
+    case today, home, inbox, feeds, shop, pages, last
     static let standard = StartScreen.today
     var id: String { rawValue }
     var label: String {
@@ -58,6 +58,8 @@ enum StartScreen: String, CaseIterable, Identifiable {
         case .today: return "My tasks (main list)"
         case .home: return "Home (dashboard)"
         case .inbox: return "Task inbox"
+        case .feeds: return "Feeds"
+        case .shop: return "Shopping"
         case .last: return "Last page I had open"
         }
     }
@@ -68,6 +70,8 @@ enum StartScreen: String, CaseIterable, Identifiable {
         case .today: return "#/tasks"
         case .home: return "#/home"
         case .inbox: return "#/tasks/inbox"
+        case .feeds: return "#/feeds"
+        case .shop: return "#/shop"
         case .last:
             let id = UserDefaults.standard.string(forKey: Prefs.lastPage) ?? ""
             return id.isEmpty ? nil : id
@@ -76,7 +80,8 @@ enum StartScreen: String, CaseIterable, Identifiable {
 }
 
 enum LockDelay: Int, CaseIterable, Identifiable {
-    case now = 0, oneMinute = 60, fiveMinutes = 300, fifteenMinutes = 900, hour = 3600
+    case now = 0, oneMinute = 60, fiveMinutes = 300, fifteenMinutes = 900, hour = 3600,
+         fourHours = 14400, eightHours = 28800, day = 86400, week = 604800
     var id: Int { rawValue }
     var label: String {
         switch self {
@@ -85,6 +90,10 @@ enum LockDelay: Int, CaseIterable, Identifiable {
         case .fiveMinutes: return "After 5 minutes"
         case .fifteenMinutes: return "After 15 minutes"
         case .hour: return "After 1 hour"
+        case .fourHours: return "After 4 hours"
+        case .eightHours: return "After 8 hours"
+        case .day: return "After 1 day"
+        case .week: return "After 1 week"
         }
     }
 }

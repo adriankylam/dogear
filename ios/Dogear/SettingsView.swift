@@ -8,6 +8,8 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @ObservedObject private var lock = AppLock.shared
 
+    /// True when Settings is its own tab (no Done button).
+    var inTab = false
     /// Opens a route in the editor after this sheet closes.
     let openInEditor: (String) -> Void
 
@@ -23,6 +25,8 @@ struct SettingsView: View {
     @State private var confirmClear = false
     @State private var working = false
 
+    private var isOwner: Bool { session.link?.token.hasPrefix("dg1_") ?? false }
+
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
@@ -37,9 +41,9 @@ struct SettingsView: View {
                         ForEach(Appearance.allCases) { Text($0.label).tag($0.rawValue) }
                     }
                     Picker("Open to", selection: $start) {
-                        ForEach(StartScreen.allCases) { Text($0.label).tag($0.rawValue) }
+                        ForEach(StartScreen.allCases.filter { isOwner || ![.home, .feeds, .shop].contains($0) }) { Text($0.label).tag($0.rawValue) }
                     }
-                    NavigationLink("Tab order") { TabOrderView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }
+                    NavigationLink("Tabs") { TabOrderView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }
                     NavigationLink("App icon badge") { BadgeSettingsView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }
                 } header: { Text("General") }
 
@@ -102,7 +106,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             }
             .task { await loadPermission() }
             .confirmationDialog("Unlink this iPhone?", isPresented: $confirmUnlink, titleVisibility: .visible) {
@@ -176,38 +180,48 @@ struct SettingsView: View {
     }
 }
 
-/// Settings > Tab order: drag the tabs into the order the tab bar should show.
+/// Settings > Tabs: drag the tabs into order and switch off the ones to hide.
 struct TabOrderView: View {
     let owner: Bool
     @AppStorage(Prefs.tabOrder) private var saved = ""
-    @State private var tabs: [AppTab] = []
+    @State private var tabs: [(tab: AppTab, shown: Bool)] = []
 
     var body: some View {
         List {
             Section {
-                ForEach(tabs) { tab in
-                    Label(tab.label, systemImage: tab.icon)
+                ForEach(tabs, id: \.tab) { item in
+                    Toggle(isOn: Binding(
+                        get: { item.shown },
+                        set: { on in
+                            guard let i = tabs.firstIndex(where: { $0.tab == item.tab }) else { return }
+                            tabs[i].shown = on
+                            saved = TabLayout.save(tabs)
+                        })) {
+                        Label(item.tab.label, systemImage: item.tab.icon)
+                    }
+                    .disabled(item.tab == .settings)
                 }
                 .onMove { from, to in
                     tabs.move(fromOffsets: from, toOffset: to)
                     saved = TabLayout.save(tabs)
                 }
-            } footer: { Text("Drag to change the order of the tabs at the bottom of the screen.") }
+            } footer: {
+                Text("Drag to change the order; switch a tab off to hide it. iPhone shows five tabs; with more, the last ones go under More. Settings always shows.")
+            }
             Section {
-                Button("Back to the standard order") {
+                Button("Back to the standard tabs") {
                     saved = ""
-                    tabs = TabLayout.order("", owner: owner)
+                    tabs = TabLayout.all("", owner: owner)
                 }
-                .disabled(tabs == TabLayout.order("", owner: owner))
+                .disabled(saved.isEmpty)
             }
         }
         .environment(\.editMode, .constant(.active))
-        .navigationTitle("Tab order")
+        .navigationTitle("Tabs")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { tabs = TabLayout.order(saved, owner: owner) }
+        .onAppear { tabs = TabLayout.all(saved, owner: owner) }
     }
 }
-
 
 /// Which counts add up to the number on the app icon.
 struct BadgeSettingsView: View {
