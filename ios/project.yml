@@ -46,10 +46,13 @@ targets:
         # approval needed). Critical Alerts would need Apple's approval first.
         aps-environment: production
         com.apple.developer.usernotifications.time-sensitive: true
+        # Howl alerts look like Pushover's (the sending app's icon, Dogear small in its corner).
+        com.apple.developer.usernotifications.communication: true
     info:
       path: Dogear/Info.plist
       properties:
         BGTaskSchedulerPermittedIdentifiers: [com.adrianlam.dogear.reminders]
+        NSUserActivityTypes: [INSendMessageIntent]
         # Plain http only to this Mac's own test server (screenshots, local tries); real
         # servers must be https (Link.swift refuses anything else).
         NSAppTransportSecurity:
