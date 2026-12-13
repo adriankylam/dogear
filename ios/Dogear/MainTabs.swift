@@ -140,7 +140,7 @@ struct MainTabs: View {
             }
         } else {
             EditorView(route: tab.route, tab: tab)
-                .background(Color(uiColor: .systemBackground))
+                .background(Color(uiColor: .dogearBackground))
         }
     }
 

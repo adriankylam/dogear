@@ -693,8 +693,8 @@ html[data-shell="ios"] .de-side, html[data-shell="ios"] .de-menu-btn, html[data-
    and the page background matches the app's so the two read as one screen. */
 html[data-shell="ios"] .de-pagebar.tk-pagebar { display: none; }
 html[data-shell="ios"] { --ios-bg: #fff; }
-html[data-shell="ios"][data-theme="dark"] { --ios-bg: #000; }
-@media (prefers-color-scheme: dark) { html[data-shell="ios"]:not([data-theme="light"]) { --ios-bg: #000; } }
+html[data-shell="ios"][data-theme="dark"] { --ios-bg: #1e1e1e; } /* Reeder's dark grey, not black */
+@media (prefers-color-scheme: dark) { html[data-shell="ios"]:not([data-theme="light"]) { --ios-bg: #1e1e1e; } }
 html[data-shell="ios"] body, html[data-shell="ios"] .de-main { background: var(--ios-bg); }
 .tk-note { margin: 6px 4px 2px; }
 

@@ -185,7 +185,7 @@ struct LockView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground))
+        .background(Color(uiColor: .dogearBackground))
         .task { await lock.unlock() }
     }
 }

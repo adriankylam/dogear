@@ -58,7 +58,8 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         view.allowsBackForwardNavigationGestures = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = .dogearBackground
+        view.underPageBackgroundColor = .dogearBackground
         #if DEBUG
         view.isInspectable = true
         #endif
@@ -152,7 +153,7 @@ struct EditorView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView {
         let host = UIView()
-        host.backgroundColor = .systemBackground
+        host.backgroundColor = .dogearBackground
         return host
     }
 
@@ -344,4 +345,10 @@ final class WebAssets: NSObject, @preconcurrency WKURLSchemeHandler, @unchecked 
         }
         return data
     }
+}
+
+extension UIColor {
+    /// The app's page colour: white, and in dark mode Reeder's dark grey (#1E1E1E), not black.
+    /// The web pages use the same values (--ios-bg in app.css).
+    static let dogearBackground = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 30 / 255, green: 30 / 255, blue: 30 / 255, alpha: 1) : .white }
 }
