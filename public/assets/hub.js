@@ -120,7 +120,7 @@ export function mountHome(el, { tasksCard } = {}) {
 // ======================================================================
 // Feeds (Paws), Reeder-style: sources, timeline, reader
 // ======================================================================
-const feedsState = { subs: null, lists: new Map(), byId: new Map() };
+const feedsState = { subs: null, lists: new Map(), byId: new Map(), scroll: new Map() };
 const EDGE = 28; // px from the left edge where a swipe means back (phone)
 const STREAM_NAME = (s) => {
   if (s === 'all') return 'All unread';
@@ -372,7 +372,7 @@ export function mountFeeds(el, rest = '') {
     readEl.dataset.shown = '1';
     const { prev, next } = neighbours();
     if (!it.read && pref('markOnOpen', true)) setRead(it, true);
-    if (PHONE()) { drawPhoneReader(it, prev, next); return; }
+    if (PHONE()) { drawPhoneReader(it, prev, next); loadFull(it); if (next) loadFull(next); return; }
     readEl.innerHTML = `<div class="fd-reader-bar">
         ${PHONE() ? `<a class="icon-btn" href="${listHash(stream)}" aria-label="Back to the list">${ICONS.back}</a>` : ''}
         <button type="button" class="icon-btn" data-act="fd-read" aria-label="${it.read ? 'Mark unread' : 'Mark read'}" title="${it.read ? 'Mark unread' : 'Mark read'} (M)">${it.read ? ICON.read : ICON.unread}</button>
@@ -385,16 +385,17 @@ export function mountFeeds(el, rest = '') {
       <div class="fd-article"><p class="fd-art-feed">${esc(it.feedTitle)}</p><h1>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</h1>
         <p class="muted small">${[it.author, new Date(it.published).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), `${it.minutes} min read`].filter(Boolean).map(esc).join(' · ')}</p>
         ${it.audio ? `<p><a class="btn small" href="${esc(it.audio)}" target="_blank" rel="noopener noreferrer">▶ Play episode</a></p>` : ''}
-        <div class="fd-body">${cleanArticle(it.html, it.url)}</div>
+        <div class="fd-body">${cleanArticle(it.fullHtml || it.html, it.url)}</div>
         ${next ? `<a class="fd-next-card" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(next.id)}"><small class="muted">Next</small><b>${esc(next.title)}</b></a>` : '<p class="muted small fd-end">End of the list.</p>'}</div>`;
     readEl.scrollTop = 0;
+    loadFull(it); if (next) loadFull(next);
   }
 
   // Phone article, Reeder style: round back button and a pill (text size, share) on top; the
   // usual heading, then the article's picture; a floating bar at the bottom for
   // read, star, the original page, and previous / next.
   function drawPhoneReader(it, prev, next) {
-    let body = cleanArticle(it.html, it.url);
+    let body = cleanArticle(it.fullHtml || it.html, it.url);
     // The article's picture goes on top; the same picture further down is dropped.
     const hero = it.image && imgUrl(it.image, it.url);
     const showHero = !!hero;
@@ -405,18 +406,37 @@ export function mountFeeds(el, rest = '') {
     readEl.innerHTML = `<div class="fd-rtop"><a class="fd-circ fd-float" href="${listHash(stream)}" aria-label="Back to the list">${ICON.back}</a>
         <div class="fd-pill fd-float"><button type="button" data-act="fd-size" aria-label="Text size"><span class="fd-aa">Aa</span></button>${it.url ? `<button type="button" data-act="fd-share" aria-label="Share">${ICON.share}</button>` : ''}</div></div>
       <div class="fd-article fd-particle">
-        <p class="fd-art-feed">${esc(it.feedTitle)}</p><h1>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</h1>
-        <p class="muted small">${[it.author, new Date(it.published).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), `${it.minutes} min read`].filter(Boolean).map(esc).join(' · ')}</p>
+        <header class="fd-phead2">
+          <p class="fd-pkick">${esc([it.feedTitle, it.author].filter(Boolean).join(' – '))}</p>
+          <h1>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</h1>
+          <p class="fd-pwhen">${esc(new Date(it.published).toLocaleString(undefined, { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}${it.minutes ? ` · ${it.minutes} min read` : ''}</p>
+        </header>
         ${showHero ? `<img class="fd-hero" alt="" src="${esc(hero)}">` : ''}
         ${it.audio ? `<p><a class="btn small" href="${esc(it.audio)}" target="_blank" rel="noopener noreferrer">▶ Play episode</a></p>` : ''}
         <div class="fd-body">${body}</div>
-        ${next ? `<a class="fd-next-card" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(next.id)}"><small class="muted">Next</small><b>${esc(next.title)}</b></a>` : '<p class="muted small fd-end">End of the list.</p>'}</div>
+        </div>
       <div class="fd-rtools"><div class="fd-pill fd-float">
           <button type="button" data-act="fd-read" aria-label="${it.read ? 'Mark unread' : 'Mark read'}">${it.read ? ICON.ring : ICON.dot}</button>
           <button type="button" data-act="fd-star" class="${it.starred ? 'fd-on' : ''}" aria-label="${it.starred ? 'Unstar' : 'Star'}">${ICON.star}</button>
           ${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open the original page">${ICON.page}</a>` : ''}</div>
         <div class="fd-pill fd-float"><button type="button" data-act="fd-prev" aria-label="Previous" ${prev ? '' : 'disabled'}>${ICON.up}</button><button type="button" data-act="fd-next" aria-label="Next" ${next ? '' : 'disabled'}>${ICON.down}</button></div></div>`;
     readEl.scrollTop = 0;
+  }
+
+  // Full article text: the feed's copy shows at once; the full text from the original page
+  // (fetched by Paws, kept there) replaces it when it arrives. The next article is fetched ahead.
+  function loadFull(it) {
+    if (!it || !it.url || it.fullHtml !== undefined || !pref('fullText', true)) return;
+    it.fullHtml = null;
+    api('POST', `/api/v1/feeds/item/${encodeURIComponent(it.id)}/full`, {}).then((r) => {
+      it.fullHtml = r && r.html ? r.html : false;
+      if (!alive || !it.fullHtml || articleId !== it.id) return;
+      const body = $('.fd-body', readEl);
+      if (!body) return;
+      body.innerHTML = cleanArticle(it.fullHtml, it.url);
+      const hero = $('.fd-hero', readEl);
+      if (hero) for (const img of body.querySelectorAll('img')) if (img.getAttribute('src') === hero.getAttribute('src')) img.remove();
+    }, () => { it.fullHtml = false; });
   }
 
   // ----- actions -----
@@ -467,6 +487,7 @@ export function mountFeeds(el, rest = '') {
       { heading: 'Articles' },
       { label: 'Show unread only', checked: pref('unreadOnly', true), onClick: flip('unreadOnly', true) },
       { label: 'Oldest first', checked: pref('oldest', false), onClick: flip('oldest', false) },
+      { label: 'Load full article text', checked: pref('fullText', true), onClick: () => setPref('fullText', !pref('fullText', true)) },
       { label: 'Mark read when opened', checked: pref('markOnOpen', true), onClick: () => setPref('markOnOpen', !pref('markOnOpen', true)) },
       { label: 'Mark read while scrolling', checked: pref('markOnScroll', false), onClick: () => setPref('markOnScroll', !pref('markOnScroll', false)) },
       { label: 'Show previews', checked: pref('previews', true), onClick: () => { setPref('previews', !pref('previews', true)); drawList(); } },
@@ -611,7 +632,7 @@ export function mountFeeds(el, rest = '') {
     const { pane, dx, on } = edge; edge = null;
     if (!on) return;
     pane.style.transition = 'transform .18s ease-out';
-    if (dx > Math.min(110, window.innerWidth * 0.28)) { pane.style.transform = 'translateX(100%)'; setTimeout(() => { location.hash = backHash(); }, 150); }
+    if (dx > Math.min(110, window.innerWidth * 0.28)) location.hash = backHash();
     else pane.style.transform = '';
   };
   el.addEventListener('touchstart', onEdgeStart, { passive: true });
@@ -631,10 +652,12 @@ export function mountFeeds(el, rest = '') {
 
   drawSources();
   if (stream) drawList();
+  // Back from an article: the list opens where it was (kept in memory, no wait).
+  if (depth === 'list' && items() && feedsState.scroll.has(key())) listEl.scrollTop = feedsState.scroll.get(key());
   drawReader();
   loadSubs(!feedsState.subs).then(() => { if (alive) drawSources(); }, (err) => { if (alive && !feedsState.subs && !cachedSubs()) srcEl.innerHTML = errorBox(err, 'Feeds'); if (alive && err && err.code === 'not_set_up') listEl.innerHTML = errorBox(err, 'Feeds'); });
   if (stream && !items()) loadList(); else { watchScroll(); }
-  return () => { alive = false; if (io) io.disconnect(); document.removeEventListener('keydown', onKey); document.removeEventListener('dogear:feeds', onChange); el.removeEventListener('click', onClick); el.removeEventListener('contextmenu', onContext); el.removeEventListener('error', onImgError, true); };
+  return () => { if (depth === 'list') feedsState.scroll.set(key(), listEl.scrollTop); alive = false; if (io) io.disconnect(); document.removeEventListener('keydown', onKey); document.removeEventListener('dogear:feeds', onChange); el.removeEventListener('click', onClick); el.removeEventListener('contextmenu', onContext); el.removeEventListener('error', onImgError, true); };
 }
 
 // ======================================================================

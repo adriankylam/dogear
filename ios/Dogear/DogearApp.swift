@@ -42,11 +42,12 @@ struct DogearApp: App {
 extension DogearApp {
     /// Sets the style on the window too, so the editor and sheets follow "Match iPhone" again
     /// after Light or Dark was picked.
-    func applyAppearance() {
+    @MainActor func applyAppearance() {
         let style = (Appearance(rawValue: appearance) ?? .system).uiStyle
         for scene in UIApplication.shared.connectedScenes {
             for window in (scene as? UIWindowScene)?.windows ?? [] { window.overrideUserInterfaceStyle = style }
         }
+        WebHost.shared.applyTheme()
     }
 }
 

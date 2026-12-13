@@ -187,6 +187,16 @@ export const hubRoutes = {
       return it ? json({ item: shapeItem(it) }) : error(404, 'not_found', 'No such article');
     } catch (e) { return pawsFail(e); }
   },
+  // Full article text from the original page (Paws fetches it once and keeps it).
+  'POST /api/v1/feeds/item/:id/full': async (req, env, ctx, { id }) => {
+    if (!env.PAWS || typeof env.PAWS.full !== 'function') return notSetUp('Paws', 'deploy Paws with PawsReader.full');
+    if (!/^\d{1,15}$/.test(id)) return error(404, 'not_found', 'No such article');
+    let r;
+    try { r = await env.PAWS.full(Number(id)); } catch (e) { return pawsFail(e); }
+    if (r && r.ok) return json({ html: r.html });
+    const status = r && r.status >= 400 && r.status < 600 ? r.status : 502;
+    return error(status, (r && r.code) || 'fetch_failed', (r && r.error) || 'Could not read the original page');
+  },
   // { ids: [...], read?: bool, starred?: bool }
   'POST /api/v1/feeds/mark': async (req, env) => {
     if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');

@@ -15,6 +15,21 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     weak var session: Session?
     private var loaded = false
 
+    /// The web theme to use: "system" follows the iPhone; Light or Dark from the app's Settings.
+    static func themeMode() -> String {
+        Appearance(rawValue: UserDefaults.standard.string(forKey: Prefs.appearance) ?? "")?.rawValue ?? "system"
+    }
+
+    static func themeScript() -> String {
+        "try { localStorage.setItem('mini:theme', '\(themeMode())'); } catch (e) {}"
+    }
+
+    /// Called when Appearance changes in Settings, so the open page follows at once.
+    func applyTheme() {
+        let mode = Self.themeMode()
+        webView.evaluateJavaScript("try { localStorage.setItem('mini:theme', '\(mode)'); if (window.MiniTheme) MiniTheme.set('\(mode)'); } catch (e) {}")
+    }
+
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(assets, forURLScheme: Self.scheme)
@@ -24,6 +39,10 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         controller.addUserScript(WKUserScript(
             source: "document.documentElement.dataset.shell = 'ios';",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // Light or dark comes from the iPhone (or the app's own Appearance setting), never from a
+        // choice saved in the web pages.
+        controller.addUserScript(WKUserScript(
+            source: Self.themeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         controller.add(self, name: "dogear")
         config.userContentController = controller
         let view = WKWebView(frame: .zero, configuration: config)
