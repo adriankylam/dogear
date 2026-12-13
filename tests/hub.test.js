@@ -8,9 +8,8 @@ import { shapeItem, streamId, shapeWeather } from '../src/hub.js';
 const LONG = (n) => 'tag:google.com,2005:reader/item/' + n.toString(16).padStart(16, '0');
 
 // Paws' Google Reader API as the PAWS service binding answers it.
-function fakePaws({ password = 'pw-1' } = {}) {
+function fakePaws() {
   const calls = [];
-  let issued = 0;
   const items = [
     { id: LONG(7), title: 'Hello <b>world</b>', published: 1765600000, alternate: [{ href: 'https://ex.com/a' }], content: { content: '<p>Some <img src="https://ex.com/p.jpg"> words here</p>' }, origin: { streamId: 'feed/3', title: 'Example', htmlUrl: 'https://ex.com' }, categories: ['user/-/state/com.google/reading-list'], author: 'Ann' },
     { id: LONG(8), title: 'Read one', published: 1765500000, content: { content: 'x' }, origin: { streamId: 'feed/3', title: 'Example' }, categories: ['user/-/state/com.google/read', 'user/-/state/com.google/starred'] },
@@ -20,8 +19,7 @@ function fakePaws({ password = 'pw-1' } = {}) {
     const body = req.method === 'POST' ? new URLSearchParams(await req.text()) : null;
     calls.push([req.method, u.pathname, u.search, body && body.toString(), req.headers.get('authorization')]);
     const j = (d) => new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json' } });
-    if (u.pathname.endsWith('/accounts/ClientLogin')) return body.get('Passwd') === password ? j({ Auth: `tok${++issued}` }) : new Response('no', { status: 401 });
-    if (req.headers.get('authorization') !== `GoogleLogin auth=tok${issued}`) return new Response('Unauthorized', { status: 401 });
+    if (req.headers.get('authorization')) return new Response('no tokens over the binding', { status: 400 });
     const api = u.pathname.replace('/api/greader/reader/api/0', '');
     if (api === '/subscription/list') return j({ subscriptions: [{ id: 'feed/3', title: 'Example', url: 'https://ex.com/feed', htmlUrl: 'https://ex.com', categories: [{ id: 'user/-/label/Tech', label: 'Tech' }] }] });
     if (api === '/tag/list') return j({ tags: [{ id: 'user/-/state/com.google/starred' }, { id: 'user/-/label/Tech', type: 'folder' }] });
@@ -44,16 +42,15 @@ function fakeChow() {
   };
 }
 
-test('Feeds: signs in to Paws once, keeps the token, re-signs in after a 401', async () => {
+test('Feeds: Paws over its private binding, no password', async () => {
   const p = fakePaws();
-  const env = freshEnv({ PAWS: p, PAWS_APP_PASSWORD: 'pw-1' });
+  const env = freshEnv({ PAWS: p });
   const api = client(env);
   let r = await api('GET', '/api/v1/feeds/subs');
   assert.equal(r.status, 200);
   assert.equal(r.data.unread, 1);
   assert.deepEqual(r.data.folders, [{ id: 'label/Tech', name: 'Tech', unread: 1 }]);
   assert.equal(r.data.feeds[0].folder, 'Tech');
-  assert.equal(p.calls.filter((c) => c[1].endsWith('ClientLogin')).length, 1);
 
   r = await api('GET', '/api/v1/feeds/items?s=all&unread=1');
   assert.equal(r.data.items.length, 1);
@@ -64,16 +61,11 @@ test('Feeds: signs in to Paws once, keeps the token, re-signs in after a 401', a
   assert.equal(it.read, false);
   assert.equal(r.data.more, 'o40');
   assert.match(p.calls.at(-1)[2], /xt=user%2F-%2Fstate%2Fcom.google%2Fread/);
-  assert.equal(p.calls.filter((c) => c[1].endsWith('ClientLogin')).length, 1);
 
-  // Paws forgot the token (device re-made): one new sign-in, then the call goes through.
-  await env.DB.prepare(`UPDATE meta SET value = 'stale' WHERE key = 'paws_token'`).run();
   r = await api('POST', '/api/v1/feeds/mark', { ids: ['7'], read: true, starred: true });
   assert.equal(r.status, 200);
-  // The first try with the stale token, then read and starred with the new one.
-  const edits = p.calls.filter((c) => c[1].endsWith('/edit-tag') && c[4] !== 'GoogleLogin auth=stale');
+  const edits = p.calls.filter((c) => c[1].endsWith('/edit-tag'));
   assert.equal(edits.length, 2);
-  assert.equal(p.calls.filter((c) => c[1].endsWith('ClientLogin')).length, 2);
   assert.match(edits[0][3], /i=tag%3Agoogle.com%2C2005%3Areader%2Fitem%2F0000000000000007/);
 
   r = await api('POST', '/api/v1/feeds/mark-all', { s: 'label/Tech', before: 1765600000000 });
@@ -88,13 +80,10 @@ test('Feeds: signs in to Paws once, keeps the token, re-signs in after a 401', a
   assert.equal(r.status, 400);
 });
 
-test('Feeds: a wrong app password and a missing one say so', async () => {
-  let r = await client(freshEnv({ PAWS: fakePaws() }))('GET', '/api/v1/feeds/subs');
+test('Feeds without the PAWS binding say how to connect it', async () => {
+  const r = await client(freshEnv())('GET', '/api/v1/feeds/subs');
   assert.equal(r.status, 503);
   assert.equal(r.data.code, 'not_set_up');
-  r = await client(freshEnv({ PAWS: fakePaws(), PAWS_APP_PASSWORD: 'nope' }))('GET', '/api/v1/feeds/subs');
-  assert.equal(r.status, 502);
-  assert.equal(r.data.code, 'paws_password');
 });
 
 test('Shopping goes to Chow; Home gathers Kennel, briefing and weather', async () => {
@@ -132,7 +121,7 @@ test('Shopping goes to Chow; Home gathers Kennel, briefing and weather', async (
 
 test('invited people cannot reach Home, Feeds or Shopping', async () => {
   clearCollarCache();
-  const env = freshEnv({ COLLAR: fakeCollar(), CHOW: fakeChow(), PAWS: fakePaws(), PAWS_APP_PASSWORD: 'pw-1' });
+  const env = freshEnv({ COLLAR: fakeCollar(), CHOW: fakeChow(), PAWS: fakePaws() });
   const owner = client(env);
   await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
   await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'sam@example.com', name: 'Sam', role: 'editor' });
@@ -163,7 +152,7 @@ test('helpers: stream ids, item shape, weather shape', () => {
 
 test('Feeds: one article by id, and list pictures skip tracking pixels', async () => {
   const { fakePaws: rich } = await import('../.github/hub-fakes.mjs');
-  const api = client(freshEnv({ PAWS: rich(), PAWS_APP_PASSWORD: 'x' }));
+  const api = client(freshEnv({ PAWS: rich() }));
   let r = await api('GET', '/api/v1/feeds/item/102');
   assert.equal(r.status, 200);
   assert.equal(r.data.item.id, '102');

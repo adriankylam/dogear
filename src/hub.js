@@ -5,9 +5,8 @@
 //
 //   Home      KENNEL (kennel KennelHome) summary + "needs you", HOME KV (the homepage's
 //             daily briefing, read only), weather for Fairfield VIC from Open-Meteo.
-//   Feeds     PAWS (service paws, its Google Reader API at /api/greader, the same one Reeder
-//             uses) signed in with secret PAWS_APP_PASSWORD (an app password made in Paws
-//             Settings). The sign-in token is kept in meta 'paws_token'.
+//   Feeds     PAWS (paws PawsReader: its Google Reader API, the same one Reeder uses, over a
+//             private service binding, so no password).
 //   Shopping  CHOW (chow ChowShop).
 import { json, error } from './lib/http.js';
 
@@ -59,28 +58,15 @@ export async function weather(fetchFn = fetch) {
 }
 
 // ---------- Paws (Google Reader API) ----------
+// PAWS is bound to Paws' PawsReader entrypoint: the same API Reeder uses, but over a service
+// binding that only Adrian's Workers can reach, so there is no password or token.
 export function paws(env, { fetchFn } = {}) {
   const send = fetchFn || ((req) => env.PAWS.fetch(req));
-  async function login() {
-    const form = new URLSearchParams({ Email: 'dogear', Passwd: String(env.PAWS_APP_PASSWORD || '') });
-    const res = await send(new Request(`${PAWS}/accounts/ClientLogin?output=json`, { method: 'POST', body: form, headers: { 'content-type': 'application/x-www-form-urlencoded' } }));
-    if (res.status === 401) { const e = new Error('Paws did not accept the app password in PAWS_APP_PASSWORD'); e.code = 'paws_password'; e.status = 502; throw e; }
-    if (!res.ok) { const e = new Error(`Paws answered ${res.status}`); e.status = 502; throw e; }
-    const { Auth } = await res.json();
-    await env.DB.prepare(`INSERT INTO meta (key, value) VALUES ('paws_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(Auth).run();
-    return Auth;
-  }
-  // One token promise per request, so parallel calls share a single sign-in.
-  let tokenP = null;
-  const getToken = () => (tokenP ||= env.DB.prepare(`SELECT value FROM meta WHERE key = 'paws_token'`).first().then((row) => (row ? row.value : login())));
-  async function call(path, { form, query } = {}, retried = false) {
-    const token = await getToken();
+  async function call(path, { form, query } = {}) {
     const qs = query ? `?${query}` : '';
-    const init = { method: form ? 'POST' : 'GET', headers: { authorization: `GoogleLogin auth=${token}` } };
+    const init = { method: form ? 'POST' : 'GET', headers: {} };
     if (form) { init.body = form; init.headers['content-type'] = 'application/x-www-form-urlencoded'; }
-    const stale = tokenP;
     const res = await send(new Request(`${PAWS}/reader/api/0${path}${qs}`, init));
-    if (res.status === 401 && !retried) { if (tokenP === stale) tokenP = login(); await tokenP; return call(path, { form, query }, true); }
     if (res.status === 429) { const e = new Error('Paws is busy; try again in a minute'); e.status = 429; throw e; }
     if (!res.ok) { const e = new Error(`Paws answered ${res.status}`); e.status = res.status === 404 ? 404 : 502; throw e; }
     return (res.headers.get('content-type') || '').includes('json') ? res.json() : res.text();
@@ -165,7 +151,7 @@ export const hubRoutes = {
 
   // ----- Feeds -----
   'GET /api/v1/feeds/subs': async (req, env) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'make an app password in Paws Settings and save it as the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     try {
       const api = paws(env);
       const [subs, tags, counts] = await Promise.all([api.call('/subscription/list', { query: 'output=json' }), api.call('/tag/list', { query: 'output=json' }), api.call('/unread-count', { query: 'output=json' })]);
@@ -177,7 +163,7 @@ export const hubRoutes = {
   },
   // ?s=all|today|starred|label/<name>|feed/<id> &unread=1 &c=<continuation> &oldest=1
   'GET /api/v1/feeds/items': async (req, env, ctx, p, url) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     const q = url.searchParams;
     const s = streamId(q.get('s'));
     if (!s) return error(400, 'bad_request', 'Unknown stream');
@@ -193,7 +179,7 @@ export const hubRoutes = {
   },
   // One article by id (opened from Home, or no longer in the list being shown).
   'GET /api/v1/feeds/item/:id': async (req, env, ctx, { id }) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     if (!/^\d{1,15}$/.test(id)) return error(404, 'not_found', 'No such article');
     try {
       const r = await paws(env).call('/stream/items/contents', { form: new URLSearchParams({ i: longId(id), output: 'json' }) });
@@ -203,7 +189,7 @@ export const hubRoutes = {
   },
   // { ids: [...], read?: bool, starred?: bool }
   'POST /api/v1/feeds/mark': async (req, env) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     const b = await readBody(req);
     const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
     if (!ids.length) return error(400, 'bad_request', 'Send ids');
@@ -224,7 +210,7 @@ export const hubRoutes = {
   },
   // { s, before: ms } marks everything in a stream up to that time as read
   'POST /api/v1/feeds/mark-all': async (req, env) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     const b = await readBody(req);
     const s = streamId(b.s);
     if (!s) return error(400, 'bad_request', 'Unknown stream');
@@ -234,7 +220,7 @@ export const hubRoutes = {
   },
   // { url, folder? } subscribes; Paws finds the feed on a web page
   'POST /api/v1/feeds/subscribe': async (req, env) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     const b = await readBody(req);
     const u = String(b.url || '').trim();
     if (!/^https?:\/\/\S+$/i.test(u)) return error(400, 'bad_request', 'Give the address of a site or feed');
@@ -245,7 +231,7 @@ export const hubRoutes = {
   },
   // { id: 'feed/12', title?, folder? ('' = none), unsubscribe? }
   'POST /api/v1/feeds/edit': async (req, env) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     const b = await readBody(req);
     if (!/^feed\/\d+$/.test(String(b.id || ''))) return error(400, 'bad_request', 'Unknown feed');
     const form = new URLSearchParams({ ac: b.unsubscribe ? 'unsubscribe' : 'edit', s: b.id });
@@ -258,7 +244,7 @@ export const hubRoutes = {
   },
   // { from, to } renames a folder; { name, remove: true } removes it (its feeds stay, unfiled)
   'POST /api/v1/feeds/folder': async (req, env) => {
-    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
     const b = await readBody(req);
     try {
       if (b.remove && b.name) await paws(env).call('/disable-tag', { form: new URLSearchParams({ s: `user/-/label/${String(b.name).slice(0, 60)}` }) });

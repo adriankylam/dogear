@@ -33,7 +33,6 @@ export function fakePaws() {
       const u = new URL(req.url);
       const p = req.method === 'POST' ? new URLSearchParams(await req.text()) : u.searchParams;
       const api = u.pathname.replace('/api/greader', '').replace('/reader/api/0', '');
-      if (api === '/accounts/ClientLogin') return j({ Auth: 'fake-token' });
       if (api === '/subscription/list') return j({ subscriptions: FEEDS.map((f) => ({ id: `feed/${f.id}`, title: f.title, url: f.url, htmlUrl: f.site, categories: f.folder ? [{ id: `user/-/label/${f.folder}`, label: f.folder }] : [] })) });
       if (api === '/tag/list') return j({ tags: [{ id: `${R}starred` }, { id: 'user/-/label/Tech', type: 'folder' }, { id: 'user/-/label/Food', type: 'folder' }] });
       if (api === '/unread-count') {

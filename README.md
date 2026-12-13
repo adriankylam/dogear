@@ -73,8 +73,8 @@ Done: repo, D1 `dogear` (id in `wrangler.jsonc`), R2 bucket `dogear-files`.
 6. **Home, Feeds and Shopping tabs** (owner only, `src/hub.js`): Home reads Kennel (`KENNEL`,
    KennelHome) and the homepage's briefing (`HOME` KV, read only); Shopping reads Chow's lists
    (`CHOW`, ChowShop: chow must have that entrypoint deployed first). Feeds talks only to Paws,
-   through its Google Reader API (the one Reeder uses): in Paws › Settings make an app password
-   named "Dogear" and save it here as the secret `PAWS_APP_PASSWORD`. Try them locally with
+   through its Google Reader API (the one Reeder uses) over Paws' `PawsReader` entrypoint (`PAWS`,
+   no password: service bindings are private to the account). Try them locally with
    `HUB=1 node --import ./tests/cf-shim.mjs .github/serve.mjs` (stand-ins in `.github/hub-fakes.mjs`).
 
 ## Tasks API for other apps

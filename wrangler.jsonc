@@ -53,8 +53,9 @@
     // Home, Feeds and Shopping tabs (src/hub.js), owner only.
     // Home: Kennel's dashboard summary and "needs you" checks.
     { "binding": "KENNEL", "service": "kennel", "entrypoint": "KennelHome" },
-    // Feeds: Paws' Google Reader API (/api/greader), signed in with secret PAWS_APP_PASSWORD.
-    { "binding": "PAWS", "service": "paws" },
+    // Feeds: Paws' Google Reader API over its PawsReader entrypoint (no password; paws must
+    // have that entrypoint deployed first).
+    { "binding": "PAWS", "service": "paws", "entrypoint": "PawsReader" },
     // Shopping: Chow's lists (chow must have the ChowShop entrypoint deployed first).
     { "binding": "CHOW", "service": "chow", "entrypoint": "ChowShop" }
   ],
