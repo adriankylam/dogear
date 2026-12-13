@@ -50,9 +50,9 @@ const WX = (code, day = true) => {
 const dayName = (iso) => { const d = new Date(`${iso}T12:00:00`); const t = new Date(); return d.toDateString() === t.toDateString() ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short' }); };
 const MEAL_DAY = (iso, today) => (iso === today ? 'Today' : dayName(iso));
 
+// No feed card here: articles live in the Feeds tab (Adrian, 13 Dec).
 export function mountHome(el, { tasksCard } = {}) {
   let alive = true;
-  let feedsLatest = null;
   const needs = new Map();
   el.innerHTML = `${pageBar('🏠 Home')}<div class="hb-home"><div class="hb-loading muted">Loading…</div></div>`;
   const body = $('.hb-home', el);
@@ -62,8 +62,6 @@ export function mountHome(el, { tasksCard } = {}) {
     const major = [...needs.values()].flat().filter((n) => n.level !== 'minor');
     const minor = [...needs.values()].flat().filter((n) => n.level === 'minor');
     const meals = s.meals && s.meals.configured !== false && !s.meals.error ? s.meals : null;
-    // Feeds come straight from Paws (not Kennel's copy).
-    const pawsP = feedsLatest;
     const parcels = s.parcels && s.parcels.configured !== false && !s.parcels.error ? s.parcels : null;
     const up = s.uptime && s.uptime.configured !== false && !s.uptime.error ? s.uptime : null;
     const down = up && Array.isArray(up.sites) ? up.sites.filter((x) => x.up === false) : [];
@@ -83,8 +81,6 @@ export function mountHome(el, { tasksCard } = {}) {
           <div class="hb-hours">${(w.hours || []).map((x) => `<div><small>${esc(x.at)}</small><span>${WX(x.code, x.day)}</span><b>${x.temp}°</b>${x.rain ? `<small class="hb-rain">${x.rain}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>
           <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min}°</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
           <p class="muted tiny">${esc(w.source || '')}</p></section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
-        ${pawsP ? `<section class="hb-card hb-paws"><h2><a href="#/feeds">Feeds</a> <span class="hb-count">${pawsP.unread} unread</span></h2>
-          <ul class="hb-list">${pawsP.items.slice(0, 6).map((x) => `<li><a href="#/feeds/s/all/a/${esc(String(x.id))}"><b>${esc(x.title)}</b><small class="muted">${esc(x.feedTitle || '')} · ${relTime(x.published)}</small></a></li>`).join('') || '<li class="muted">All read.</li>'}</ul></section>` : ''}
         ${meals ? `<section class="hb-card hb-meals"><h2><a href="#/shop">Meals</a></h2><ul class="hb-list">${meals.meals.length ? meals.meals.map((m) => `<li><span class="hb-tag">${esc(MEAL_DAY(m.day, meals.today))} ${esc(m.type)}</span> ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a>` : esc(m.title)}${m.totalMin ? ` <small class="muted">${m.totalMin} min</small>` : ''}</li>`).join('') : '<li class="muted">Nothing planned for the next few days.</li>'}</ul></section>` : ''}
         ${parcels && parcels.parcels.length ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}</h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${p.url ? '</a>' : '</span>'}</li>`).join('') || '<li class="muted">Everything has arrived.</li>'}</ul></section>` : ''}
         ${down.length ? `<section class="hb-card hb-down"><h2>Down</h2><ul class="hb-list">${down.map((x) => `<li>🔴 ${esc(x.host || x.name || '')}</li>`).join('')}</ul></section>` : ''}
@@ -100,12 +96,6 @@ export function mountHome(el, { tasksCard } = {}) {
       last = d; draw(d);
       try { localStorage.setItem('dogear:hub:home', JSON.stringify(d)); } catch { /* full */ }
     } catch (err) { if (alive && !last) body.innerHTML = errorBox(err, 'Home'); }
-    try {
-      const [subs, list] = await Promise.all([api('GET', '/api/v1/feeds/subs'), api('GET', '/api/v1/feeds/items?s=all&unread=1&n=6')]);
-      feedsLatest = { unread: subs.unread, items: list.items };
-      for (const it of list.items) if (!feedsState.byId.has(it.id)) feedsState.byId.set(it.id, it);
-    } catch { feedsLatest = null; }
-    if (alive && last) draw(last);
     // "Needs you", part by part; hidden when nothing needs you.
     const parts = ['sites', 'security', 'domains', 'repos', 'usage', 'backups', 'ci', 'tests'];
     await Promise.all(parts.map(async (p) => {
