@@ -91,6 +91,15 @@ struct MainTabs: View {
     /// Collar token (cl1_).
     private var isOwner: Bool { session.link?.token.hasPrefix("dg1_") ?? false }
 
+    /// Routes a tab shows (tasks, Home, alerts, Feeds, Shopping). Everything else is a page,
+    /// which the Notes tab opens. Both MainTabs and PagesView ask this, so a route is only
+    /// ever handled once (an alert used to open in Home and in Notes at the same time).
+    static func isTabRoute(_ route: String, owner: Bool) -> Bool {
+        if route == "#/tasks" || route == "#/tasks/inbox" || route.hasPrefix("#/tasks/today") || route.hasPrefix("#/tasks/upcoming") { return true }
+        guard owner else { return false }
+        return route == "#/home" || ["#/alerts", "#/feeds", "#/shop"].contains { route.hasPrefix($0) }
+    }
+
     var body: some View {
         TabView(selection: $tabs.selected) {
             ForEach(TabLayout.order(tabOrder, owner: isOwner)) { tab in

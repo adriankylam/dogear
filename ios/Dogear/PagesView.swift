@@ -4,6 +4,7 @@ import SwiftUI
 /// editor (the web view). The list is kept on the device and only changes are fetched.
 struct PagesView: View {
     @EnvironmentObject private var session: Session
+    private var isOwner: Bool { session.link?.token.hasPrefix("dg1_") ?? false }
     @State private var stored = PageCache.load()
     @State private var path: [String] = []
     @State private var query = ""
@@ -141,7 +142,7 @@ struct PagesView: View {
             }
             runPending()
             // A page asked for before this tab first showed (a notification or a link).
-            if let route = session.openRoute, route != "#/tasks", route != "#/tasks/inbox" {
+            if let route = session.openRoute, !MainTabs.isTabRoute(route, owner: isOwner) {
                 path = [route]; session.openRoute = nil
             }
         }
@@ -154,7 +155,7 @@ struct PagesView: View {
         }
         .onChange(of: session.openRoute) { _, route in
             // MainTabs takes the task lists; any other route (a page) opens here.
-            guard let route, route != "#/tasks", route != "#/tasks/inbox" else { return }
+            guard let route, !MainTabs.isTabRoute(route, owner: isOwner) else { return }
             path = [route]; session.openRoute = nil
         }
     }

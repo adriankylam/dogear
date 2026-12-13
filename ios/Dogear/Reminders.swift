@@ -128,12 +128,18 @@ enum Reminders {
 /// Opens the app at the right place when a reminder is tapped.
 final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()
-    var open: (@MainActor (String) -> Void)?
+    /// Set once the app's window is up. A tap that opened the app before then is kept in
+    /// `waiting` and opened as soon as it is set.
+    @MainActor var open: ((String) -> Void)? {
+        didSet { if let open, let route = waiting { waiting = nil; open(route) } }
+    }
+    @MainActor private var waiting: String?
+    @MainActor func go(_ route: String) { if let open { open(route) } else { waiting = route } }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if await Howl.respond(response, open: open) { return }
+        if await Howl.respond(response, open: { route in NotificationRouter.shared.go(route) }) { return }
         let route = response.notification.request.content.userInfo["route"] as? String ?? "#/tasks"
-        await MainActor.run { open?(route) }
+        await MainActor.run { go(route) }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {

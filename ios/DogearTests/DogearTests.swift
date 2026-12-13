@@ -4,6 +4,14 @@ import XCTest
 final class PairLinkTests: XCTestCase {
     let token = "dg1_" + String(repeating: "aB3", count: 13) + "x"
 
+    func testAlertRoutesOpenInATabNotInNotes() {
+        XCTAssertTrue(MainTabs.isTabRoute("#/alerts/42", owner: true))
+        XCTAssertTrue(MainTabs.isTabRoute("#/feeds/s/all/a/7", owner: true))
+        XCTAssertTrue(MainTabs.isTabRoute("#/tasks", owner: false))
+        XCTAssertFalse(MainTabs.isTabRoute("#/alerts/42", owner: false))
+        XCTAssertFalse(MainTabs.isTabRoute("pg00000001", owner: true))
+    }
+
     func testTabOrderKeepsOnlyThisPersonsTabs() {
         XCTAssertEqual(TabLayout.order("", owner: true), [.home, .tasks, .feeds, .shop, .browse, .settings])
         XCTAssertEqual(TabLayout.order("feeds,tasks", owner: true), [.feeds, .tasks, .home, .shop, .browse, .settings])
