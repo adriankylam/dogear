@@ -157,7 +157,7 @@ test('Feeds: one article by id, and list pictures skip tracking pixels', async (
   assert.equal(r.status, 200);
   assert.equal(r.data.item.id, '102');
   assert.equal(r.data.item.image, null); // only the 1x1 pixel in that one
-  r = await api('GET', '/api/v1/feeds/item/100');
+  r = await api('GET', '/api/v1/feeds/item/101');
   assert.match(r.data.item.image, /images\.example\.com/);
   r = await api('GET', '/api/v1/feeds/item/999');
   assert.equal(r.status, 404);
