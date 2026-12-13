@@ -989,3 +989,12 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 /* Long press on a feed row: no iOS link preview or text selection; the row dims while held. */
 .fd-row, .fd-src { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .fd-row.fd-held { background: var(--hover); transition: background .25s ease-in .08s; }
+/* Phone filter toggles (starred / unread / everything): centred on screen, about half as tall. */
+@media (max-width: 700px) {
+  .fd-ptools { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
+  .fd-ptools > .fd-circ { grid-column: 1; justify-self: start; }
+  .fd-ptools > .fd-seg { grid-column: 2; }
+  .fd-ptools .fd-seg { padding: 2px; }
+  .fd-ptools .fd-seg button { width: 46px; height: 24px; border-radius: 12px; }
+  .fd-ptools .fd-seg svg { width: 15px; height: 15px; }
+}
