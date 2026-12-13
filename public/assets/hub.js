@@ -28,6 +28,7 @@ const ICON = {
   search: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>',
   dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="currentColor" stroke="none"/></svg>',
   ring: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg>',
+  tick: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   lines: '<svg viewBox="0 0 24 24"><path d="M4.5 8h15M4.5 12h15M4.5 16h15"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z"/></svg>',
   page: '<svg viewBox="0 0 24 24"><rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9 8h6M9 11.5h6M9 15h4"/></svg>',
@@ -512,10 +513,13 @@ export function mountFeeds(el, rest = '') {
     drawList(); if (!items()) loadList();
   }
 
-  const rowHtml = (it) => `<a class="fd-row${it.read ? ' read' : ''}" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(it.id)}" data-id="${esc(it.id)}">
-    <span class="fd-row-dot">${it.starred ? `<span class="fd-star">${ICONS.star}</span>` : it.read ? '' : '<span class="fd-unread-dot"></span>'}</span>
-    <span class="fd-row-main"><small class="fd-row-meta">${esc(it.feedTitle)} · ${relTime(it.published)}</small><b class="fd-row-title">${esc(it.title)}</b>${pref('previews', true) && it.snippet ? `<span class="fd-row-snip">${esc(it.snippet)}</span>` : ''}</span>
-    ${pref('thumbs', true) && it.image ? `<img class="fd-thumb" alt="" loading="lazy" src="${esc(imgUrl(it.image, it.url) || '')}">` : ''}</a>`;
+  // Desktop rows look like Paws' list: site icon, one-line title, folder pill; source | time |
+  // reading time; then Mark read, Star and Original. Phones keep the Reeder-style rows.
+  const folderOf = (it) => { const f = feedsState.subs && feedsState.subs.feeds.find((x) => x.id === it.feed); return f && f.folder; };
+  const rowHtml = (it) => { const fo = folderOf(it); return `<a class="fd-row fd-wrow${it.read ? ' read' : ''}" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(it.id)}" data-id="${esc(it.id)}">
+    <span class="fd-wline">${favicon(it)}<b class="fd-row-title">${esc(it.title)}</b>${fo ? `<span class="fd-pillcat">${esc(fo)}</span>` : ''}</span>
+    <small class="fd-wmeta"><span>${esc(it.feedTitle)}</span><span>${relTime(it.published)}</span>${it.minutes ? `<span>${it.minutes} min read</span>` : ''}</small>
+    <span class="fd-wacts"><button type="button" data-act="fd-row-read">${it.read ? `${ICON.ring} Mark unread` : `${ICON.tick} Mark read`}</button><button type="button" data-act="fd-row-star" class="${it.starred ? 'fd-on' : ''}">${ICON.star} ${it.starred ? 'Starred' : 'Star'}</button>${it.url ? `<button type="button" data-act="fd-row-open">${ICONS.open} Original</button>` : ''}</span></a>`; };
   async function loadList(more = false) {
     if (!stream) return;
     const k = key();
@@ -783,6 +787,16 @@ export function mountFeeds(el, rest = '') {
       if (row && (e.metaKey || e.ctrlKey)) { const it = feedsState.byId.get(row.dataset.id); if (it && it.url) { e.preventDefault(); window.open(it.url, '_blank', 'noopener'); } }
       return;
     }
+    const rowEl = a.closest('.fd-row');
+    if (rowEl && /^fd-row-/.test(a.dataset.act)) {
+      e.preventDefault(); e.stopPropagation();
+      const ri = feedsState.byId.get(rowEl.dataset.id);
+      if (!ri) return;
+      if (a.dataset.act === 'fd-row-read') setRead(ri, !ri.read);
+      else if (a.dataset.act === 'fd-row-star') setStar(ri, !ri.starred);
+      else if (ri.url) window.open(ri.url, '_blank', 'noopener');
+      return;
+    }
     const it = articleId && feedsState.byId.get(articleId);
     switch (a.dataset.act) {
       case 'fd-add': e.preventDefault(); addFeed(); break;
@@ -867,7 +881,7 @@ export function mountFeeds(el, rest = '') {
   const onImgError = (e) => {
     const t = e.target; const c = t.classList;
     if (c && c.contains('fd-fav') && t.dataset.fb) { const fb = t.dataset.fb; delete t.dataset.fb; t.src = fb; return; }
-    if (c && (c.contains('fd-fav') || c.contains('fd-hero'))) t.style.display = 'none';
+    if (c && c.contains('fd-fav')) t.style.visibility = 'hidden'; else if (c && c.contains('fd-hero')) t.style.display = 'none';
   };
   el.addEventListener('error', onImgError, true);
   el.addEventListener('click', onClick);

@@ -957,3 +957,20 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .fd-lightbox img { max-width: 100%; max-height: 80vh; object-fit: contain; }
 .fd-lightbox p { margin: 0; max-width: 640px; font-size: 14px; line-height: 1.45; text-align: center; color: #d6d6d6; }
 .fd-body img, img.fd-hero { cursor: zoom-in; }
+
+/* Desktop feed rows in Paws' style: icon, one-line title, folder pill; source | time | read time; actions. */
+.fd-wrow { display: grid; gap: 3px; padding: 10px 14px 10px 12px; box-shadow: inset 3px 0 0 transparent; }
+.fd-wrow.on { box-shadow: inset 3px 0 0 var(--mini-accent); }
+.fd-wline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fd-wline .fd-fav { flex: 0 0 16px; width: 16px; height: 16px; border-radius: 3px; }
+.fd-wrow .fd-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; color: var(--mini-accent); }
+.fd-wrow.read .fd-row-title { font-weight: 400; color: var(--mini-muted); }
+.fd-pillcat { flex: none; padding: 1px 8px; border-radius: 6px; background: var(--hover); color: var(--mini-text); font-size: 12px; }
+.fd-wmeta { display: flex; flex-wrap: wrap; padding-left: 24px; color: var(--mini-muted); font-size: 12.5px; }
+.fd-wmeta span + span::before { content: '|'; margin: 0 7px; opacity: .5; }
+.fd-wacts { display: flex; gap: 16px; padding-left: 24px; }
+.fd-wacts button { display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; border: 0; background: none; color: var(--mini-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.fd-wacts button:hover { color: var(--mini-text); }
+.fd-wacts button.fd-on { color: #e0a100; }
+.fd-wacts svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fd-wacts button.fd-on svg { fill: currentColor; }
