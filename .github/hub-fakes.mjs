@@ -88,7 +88,7 @@ export function fakeKennel(dogearItems = () => []) {
           { day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date(Date.now() + 86400e3)), type: 'dinner', title: 'Slow cooker beef ragu', url: null, totalMin: 240 },
         ] },
         parcels: { configured: true, arriving: 2, today: 1, parcels: [{ id: 'p1', name: 'Keyboard', carrier: 'AusPost', status: 'out_for_delivery', label: 'Out for delivery', eta: 'Today' }, { id: 'p2', name: 'Books', carrier: 'DHL', status: 'in_transit', label: 'In transit', eta: 'Tue' }] },
-        uptime: { configured: true, sites: [] },
+        uptime: { configured: true, sites: Array.from({ length: 14 }, (_, i) => ({ host: `site${i}.example`, up: true })) },
       };
     },
     async todayNeeds(part) {

@@ -9,6 +9,7 @@
 //             private service binding, so no password).
 //   Shopping  CHOW (chow ChowShop).
 import { json, error } from './lib/http.js';
+import { buildRates, buildHolidays } from './askfeeds.js';
 
 const TZ = 'Australia/Melbourne';
 const HOME_PLACE = { place: 'Fairfield', region: 'Victoria', lat: -37.779, lon: 145.017 };
@@ -148,6 +149,14 @@ export const hubRoutes = {
     catch (e) { return error(502, 'kennel', e.message); }
   },
   'GET /api/v1/hub/parts': async () => json({ parts: NEED_PARTS }),
+  // The Ask bar's data (Home tab): exchange rates and public holidays.
+  'GET /api/v1/hub/rates': async () => {
+    try { return json(await buildRates()); } catch { return error(502, 'unavailable', 'Rates are not available right now'); }
+  },
+  'GET /api/v1/hub/holidays/:cc/:year': async (req, env, ctx, { cc, year }) => {
+    if (!/^[A-Z]{2}$/.test(cc) || !/^\d{4}$/.test(year) || +year < 2000 || +year > 2100) return error(400, 'bad_request', 'Use /api/v1/hub/holidays/<country code>/<year>');
+    try { return json({ holidays: await buildHolidays(cc, +year) }); } catch { return error(502, 'unavailable', 'Holidays are not available right now'); }
+  },
 
   // ----- Feeds -----
   'GET /api/v1/feeds/subs': async (req, env) => {
