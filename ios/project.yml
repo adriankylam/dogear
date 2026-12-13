@@ -125,6 +125,7 @@ targets:
     platform: iOS
     sources:
       - path: DogearAlerts
+      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.adrianlam.dogear.alerts
@@ -132,6 +133,11 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Dogear
         SKIP_INSTALL: YES
+    # The Keychain group gives it the device link, for the app icon badge number.
+    entitlements:
+      path: DogearAlerts/DogearAlerts.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.adrianlam.dogear.shared"]
     info:
       path: DogearAlerts/Info.plist
       properties:

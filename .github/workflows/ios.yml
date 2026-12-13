@@ -121,7 +121,7 @@ jobs:
           sign() { sed "s/\$(AppIdentifierPrefix)/$APPLE_TEAM_ID./g" "$2" > "$RUNNER_TEMP/ent.plist"; codesign -f -s - --entitlements "$RUNNER_TEMP/ent.plist" "$1"; }
           sign "$APP/PlugIns/DogearWidget.appex" DogearWidget/DogearWidget.entitlements
           sign "$APP/PlugIns/DogearShare.appex" DogearShare/DogearShare.entitlements
-          codesign -f -s - "$APP/PlugIns/DogearAlerts.appex"
+          sign "$APP/PlugIns/DogearAlerts.appex" DogearAlerts/DogearAlerts.entitlements
           sign "$APP" Dogear/Dogear.entitlements
           cat > build/ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
