@@ -48,13 +48,14 @@ enum Appearance: String, CaseIterable, Identifiable {
 enum StartScreen: String, CaseIterable, Identifiable {
     // Tasks come first: the app opens on the main task list unless changed in Settings.
     // (The stored value stays "today" so earlier choices keep working.)
-    case today, inbox, pages, last
+    case today, home, inbox, pages, last
     static let standard = StartScreen.today
     var id: String { rawValue }
     var label: String {
         switch self {
         case .pages: return "Notes (page list)"
         case .today: return "My tasks (main list)"
+        case .home: return "Home (dashboard)"
         case .inbox: return "Task inbox"
         case .last: return "Last page I had open"
         }
@@ -64,6 +65,7 @@ enum StartScreen: String, CaseIterable, Identifiable {
         switch self {
         case .pages: return nil
         case .today: return "#/tasks"
+        case .home: return "#/home"
         case .inbox: return "#/tasks/inbox"
         case .last:
             let id = UserDefaults.standard.string(forKey: Prefs.lastPage) ?? ""

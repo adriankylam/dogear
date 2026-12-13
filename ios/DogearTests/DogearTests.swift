@@ -137,6 +137,7 @@ final class PrefsTests: XCTestCase {
         XCTAssertNil(StartScreen.pages.route)
         XCTAssertEqual(StartScreen.today.route, "#/tasks")
         XCTAssertEqual(StartScreen.inbox.route, "#/tasks/inbox")
+        XCTAssertEqual(StartScreen.home.route, "#/home")
         UserDefaults.standard.removeObject(forKey: Prefs.lastPage)
         XCTAssertNil(StartScreen.last.route)
         UserDefaults.standard.set("page123", forKey: Prefs.lastPage)

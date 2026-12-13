@@ -522,6 +522,7 @@ function render() {
           ${info.filter ? `<button type="button" class="btn ghost small" data-act="editfilter" data-filter="${esc(info.filter.id)}">Edit filter</button>` : ''}
         </div></header>
       ${quickAddHtml(defaults)}
+      ${view === 'main' && store.isOwner && document.documentElement.dataset.shell === 'ios' ? `<a class="tk-inbox-row" href="#/tasks/inbox"><span>📥</span><span>Inbox</span><small>${tasks.counts().inbox || ''}</small><span class="tk-inbox-go">›</span></a>` : ''}
       ${board ? `<div class="tk-board">${sections.map(secHtml).join('')}<section class="tk-column tk-newcol"><button type="button" class="tk-addday" data-act="addsection">${ICONS.plus} Add section</button></section></div>`
         : `${sections.map(secHtml).join('')}${canSection ? `<button type="button" class="tk-addday tk-addsection" data-act="addsection">${ICONS.plus} Add section</button>` : ''}`}
       ${(view === 'inbox' || view === 'p') && !board && kidsHere.length ? `<section class="tk-sec tk-subcols"><h2 class="tk-sec-title"><span>Collections</span></h2><ul class="tk-list">${kidsHere.map((c) => `<li class="tk-item"><a class="tk-subcol" href="#/tasks/p/${esc(c.id)}"><span class="tk-dot" data-c="${esc(c.color || 'gray')}"></span><span>${esc(c.name)}</span><small>${tasks.open((t) => t.project_id === c.id).length || ''}</small></a></li>`).join('')}</ul></section>` : ''}
@@ -1420,4 +1421,18 @@ function duplicateCollection(id) {
   addRows(copy.id, collectionRows(id));
   toast(`Made ${copy.name}`);
   return copy.id;
+}
+
+// The Home tab's Tasks card: overdue and today, ticked off in place.
+export function homeTasks(el) {
+  const draw = () => {
+    if (!el.isConnected) { tasks.removeEventListener('change', draw); return; }
+    const d = today();
+    const list = tasks.open((t) => t.due && t.due <= d && !t.parent_id).sort((a, b) => (a.due + (a.time || '99')).localeCompare(b.due + (b.time || '99')) || (b.priority || 0) - (a.priority || 0));
+    el.innerHTML = list.length ? `<ul class="hb-list hb-task-list">${list.slice(0, 12).map((t) => `<li><button type="button" class="tk-check" data-hb-done="${esc(t.id)}" aria-label="Complete"></button><a href="#/tasks" class="hb-task-title">${esc(t.title)}</a>${t.due < d ? '<small class="hb-over">overdue</small>' : t.time ? `<small class="muted">${esc(timeLabel(t.time))}</small>` : ''}</li>`).join('')}</ul>${list.length > 12 ? `<p class="small"><a href="#/tasks">${list.length - 12} more…</a></p>` : ''}`
+      : '<p class="muted small">Nothing due today.</p>';
+  };
+  el.addEventListener('click', (e) => { const b = e.target.closest('[data-hb-done]'); if (b) { e.preventDefault(); completeWithUndo(b.dataset.hbDone); } });
+  tasks.addEventListener('change', draw);
+  draw();
 }

@@ -90,7 +90,18 @@ export function paws(env, { fetchFn } = {}) {
 
 const shortId = (id) => String(id).startsWith(LONG_ID) ? String(parseInt(String(id).slice(LONG_ID.length), 16)) : String(id);
 const longId = (id) => LONG_ID + Number(id).toString(16).padStart(16, '0');
-const firstImage = (html) => { const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html || ''); return m && /^https?:/i.test(m[1]) ? m[1] : null; };
+// The first real picture: tracking pixels (1x1, "pixel", feedburner) are skipped.
+const firstImage = (html) => {
+  for (const m of String(html || '').matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    const src = /\ssrc=["']([^"']+)["']/i.exec(tag);
+    if (!src || !/^https?:/i.test(src[1])) continue;
+    const w = /\swidth=["']?(\d+)/i.exec(tag), hh = /\sheight=["']?(\d+)/i.exec(tag);
+    if ((w && +w[1] < 40) || (hh && +hh[1] < 40) || /pixel|feedburner|\/stats?\b|tracking|\.gif(\?|$)/i.test(src[1])) continue;
+    return src[1];
+  }
+  return null;
+};
 const textOf = (html, n = 260) => String(html || '').replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/\s+/g, ' ').trim().slice(0, n);
 
 export function shapeItem(it, { full = true } = {}) {
@@ -178,6 +189,16 @@ export const hubRoutes = {
     try {
       const r = await paws(env).call(`/stream/contents/${encodeURIComponent(s)}`, { query: qs.toString() });
       return json({ items: (r.items || []).map((it) => shapeItem(it)), more: r.continuation || null });
+    } catch (e) { return pawsFail(e); }
+  },
+  // One article by id (opened from Home, or no longer in the list being shown).
+  'GET /api/v1/feeds/item/:id': async (req, env, ctx, { id }) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    if (!/^\d{1,15}$/.test(id)) return error(404, 'not_found', 'No such article');
+    try {
+      const r = await paws(env).call('/stream/items/contents', { form: new URLSearchParams({ i: longId(id), output: 'json' }) });
+      const it = (r.items || [])[0];
+      return it ? json({ item: shapeItem(it) }) : error(404, 'not_found', 'No such article');
     } catch (e) { return pawsFail(e); }
   },
   // { ids: [...], read?: bool, starred?: bool }

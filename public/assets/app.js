@@ -8,7 +8,8 @@ import { mountDatabase, renderRowProps, defaultSchema, configure as configureDb,
 import { blocksToMd } from './md.js';
 import { STARTERS, starterBlocks } from './templates.js';
 import { importFiles, exportAll, exportPageMd } from './transfer.js';
-import { tasks, taskNav, mountTasks, newProject, quickAddDialog } from './tasks.js';
+import { tasks, taskNav, mountTasks, newProject, quickAddDialog, homeTasks } from './tasks.js';
+import { mountHome, mountFeeds, mountShop, HUB_ICONS } from './hub.js';
 
 // Inside the iPhone or iPad app (it sets data-shell before the page loads).
 const IN_APP = document.documentElement.dataset.shell === 'ios';
@@ -101,6 +102,7 @@ function renderSide() {
   const scroll = $('.de-tree-wrap', side)?.scrollTop || 0;
   side.querySelector('.de-side-body').innerHTML = `
     ${spaceSwitch()}
+    ${hubNav()}
     ${taskNav()}
     ${favs.length ? `<section class="de-sec"><h2 class="de-sec-title">Favourites</h2><ul class="de-tree" role="tree">${favs.map((p) => treeItem(p, 0, true)).join('')}</ul></section>` : ''}
     <section class="de-sec"><h2 class="de-sec-title">Pages <button type="button" class="icon-btn tiny" data-act="newroot" aria-label="New page" title="New page">${ICONS.plus}</button></h2>
@@ -375,6 +377,8 @@ function markActive() {
   $$('[data-nav]', side).forEach((a) => a.classList.toggle('active', location.hash === `#/${a.dataset.nav}`));
   // Today and Upcoming are part of the main task list now.
   if (/^#\/tasks\/(today|upcoming)$/.test(location.hash)) $$('[data-nav="tasks"]', side).forEach((a) => a.classList.add('active'));
+  const hub = /^#\/(feeds|shop)\//.exec(location.hash);
+  if (hub) $$(`[data-nav="${hub[1]}"]`, side).forEach((a) => a.classList.add('active'));
 }
 
 side.addEventListener('click', (e) => {
@@ -1192,6 +1196,25 @@ function showTasks(hash) {
   markActive();
 }
 tasks.addEventListener('change', () => { renderSideSoon(); });
+
+// ---------- Home, Feeds and Shopping (owner only; src/hub.js) ----------
+function showHub(hash) {
+  closeCurrent();
+  if (!store.isOwner) { location.hash = '#/tasks'; return; }
+  const m = /^\/(home|feeds|shop)(?:\/(.*))?$/.exec(hash) || [];
+  main.innerHTML = '<div class="hb-host"></div>';
+  const host = $('.hb-host', main);
+  closeTasks = m[1] === 'home' ? mountHome(host, { tasksCard: homeTasks }) : m[1] === 'feeds' ? mountFeeds(host, m[2] || '') : mountShop(host, m[2] || '');
+  markActive();
+}
+function hubNav() {
+  if (!store.isOwner) return '';
+  return `<section class="de-sec"><ul class="de-side-links de-hub-nav">
+      <li><a href="#/home" data-nav="home">${ICONS.home}<span>Home</span></a></li>
+      <li><a href="#/feeds" data-nav="feeds"><span class="hb-nav-ic">${HUB_ICONS.feeds}</span><span>Feeds</span></a></li>
+      <li><a href="#/shop" data-nav="shop"><span class="hb-nav-ic">${HUB_ICONS.cart}</span><span>Shopping</span></a></li>
+    </ul></section>`;
+}
 let sideT = 0;
 function renderSideSoon() { clearTimeout(sideT); sideT = setTimeout(renderSide, 100); }
 
@@ -1202,6 +1225,7 @@ function route() {
   const m = /^\/p\/([A-Za-z0-9_-]+)/.exec(hash);
   if (m) showPage(m[1]);
   else if (hash === '/tasks' || hash.startsWith('/tasks/')) showTasks(hash);
+  else if (/^\/(home|feeds|shop)(\/|$)/.test(hash)) showHub(hash);
   else if (hash === '/trash') showTrash();
   else if (hash === '/settings') showSettings();
   else if (hash === '/new') { history.replaceState(null, '', '#/'); newPage(); return; }

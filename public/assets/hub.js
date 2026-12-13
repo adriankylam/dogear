@@ -1,0 +1,593 @@
+// Home, Feeds and Shopping: the owner's dashboard, Paws feeds (Reeder-style reader) and
+// Chow's shopping lists, inside Dogear. Data comes from Dogear's own server (src/hub.js),
+// which reads Kennel, Paws and Chow over service bindings.
+import { esc } from '/share/render.js';
+import { api } from './store.js';
+import { $, $$, h, menu, toast, confirmDialog, promptDialog, ICONS, relTime } from './ui.js';
+
+const PHONE = () => window.matchMedia('(max-width: 800px)').matches;
+const IN_APP = document.documentElement.dataset.shell === 'ios';
+const pref = (k, d) => { try { const v = localStorage.getItem(`dogear:fd:${k}`); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const setPref = (k, v) => { try { localStorage.setItem(`dogear:fd:${k}`, JSON.stringify(v)); } catch { /* private mode */ } };
+const fail = (err) => toast(err && err.message ? err.message : 'Something went wrong');
+const errorBox = (err, what) => `<div class="hb-error"><p><b>${esc(what)} can't be shown right now.</b></p><p class="muted small">${esc(err && err.message ? err.message : String(err || ''))}</p>${err && err.code === 'not_set_up' ? '' : '<p><button type="button" class="btn small" data-act="hb-retry">Try again</button></p>'}</div>`;
+const pageBar = (title) => `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb">${title}</span></nav></div>`;
+
+const ICON = {
+  feeds: '<svg viewBox="0 0 24 24"><path d="M5 5a14 14 0 0 1 14 14M5 10.5a8.5 8.5 0 0 1 8.5 8.5"/><circle cx="6" cy="18" r="1.4"/></svg>',
+  cart: '<svg viewBox="0 0 24 24"><path d="M3.5 4.5h2l2.2 10.5h10l2-7.5H6.6"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="16.5" cy="19" r="1.4"/></svg>',
+  unread: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/></svg>',
+  read: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="none"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
+  text: '<svg viewBox="0 0 24 24"><path d="M4 18 9 6l5 12M5.8 14h6.4M15 18l3-7 3 7M15.8 16h4.4"/></svg>',
+  checkAll: '<svg viewBox="0 0 24 24"><path d="m3 12.5 4 4L15 8.5M10.5 16.5l1 1L21 8"/></svg>',
+};
+export { ICON as HUB_ICONS };
+
+// ======================================================================
+// Home
+// ======================================================================
+const WX = (code, day = true) => {
+  if (code == null) return '·';
+  if (code === 0) return day ? '☀️' : '🌙';
+  if (code <= 2) return day ? '🌤️' : '☁️';
+  if (code === 3) return '☁️';
+  if (code <= 48) return '🌫️';
+  if (code <= 67 || (code >= 80 && code <= 82)) return '🌧️';
+  if (code <= 77 || code === 85 || code === 86) return '❄️';
+  return '⛈️';
+};
+const dayName = (iso) => { const d = new Date(`${iso}T12:00:00`); const t = new Date(); return d.toDateString() === t.toDateString() ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short' }); };
+const MEAL_DAY = (iso, today) => (iso === today ? 'Today' : dayName(iso));
+
+export function mountHome(el, { tasksCard } = {}) {
+  let alive = true;
+  let feedsLatest = null;
+  const needs = new Map();
+  el.innerHTML = `${pageBar('🏠 Home')}<div class="hb-home"><div class="hb-loading muted">Loading…</div></div>`;
+  const body = $('.hb-home', el);
+  const draw = (d) => {
+    const s = d.summary || {};
+    const w = d.weather || {};
+    const major = [...needs.values()].flat().filter((n) => n.level !== 'minor');
+    const minor = [...needs.values()].flat().filter((n) => n.level === 'minor');
+    const meals = s.meals && s.meals.configured !== false && !s.meals.error ? s.meals : null;
+    // Feeds come straight from Paws (not Kennel's copy).
+    const pawsP = feedsLatest;
+    const parcels = s.parcels && s.parcels.configured !== false && !s.parcels.error ? s.parcels : null;
+    const up = s.uptime && s.uptime.configured !== false && !s.uptime.error ? s.uptime : null;
+    const down = up && Array.isArray(up.sites) ? up.sites.filter((x) => x.up === false) : [];
+    const greeting = (() => { const hr = new Date().getHours(); return hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; })();
+    body.innerHTML = `
+      <header class="hb-hello"><div><h1>${greeting}</h1><p class="muted">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
+        ${w.now ? `<a class="hb-wx-now" href="#/home" data-act="hb-wx" title="${esc(w.now.text || '')}"><span class="hb-wx-icon">${WX(w.now.code, w.now.day)}</span><b>${w.now.temp}°</b></a>` : ''}
+        <button type="button" class="icon-btn" data-act="hb-refresh" aria-label="Refresh" title="Refresh">${ICONS.history}</button></header>
+      ${d.briefing ? `<section class="hb-card hb-brief"><p>${esc(d.briefing.text)}</p></section>` : ''}
+      ${major.length || minor.length ? `<section class="hb-card hb-needs"><h2>Needs you</h2><ul>${major.map((n) => `<li class="hb-need" data-level="${esc(n.level || '')}">${n.url ? `<a href="${esc(n.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(n.title || '')}</b>${n.text ? ` <span class="muted">${esc(n.text)}</span>` : ''}${n.url ? '</a>' : '</span>'}</li>`).join('')}</ul>
+        ${minor.length ? `<p class="muted small hb-minor">${minor.map((n) => esc(n.title || n.text || '')).join(' · ')}</p>` : ''}</section>` : ''}
+      <div class="hb-grid">
+        <section class="hb-card hb-tasks"><h2><a href="#/tasks">Tasks</a></h2><div class="hb-tasks-host"></div></section>
+        ${w.now ? `<section class="hb-card hb-weather"><h2>Weather <span class="muted small">${esc(w.place || '')}</span></h2>
+          <p class="hb-wx-line"><span class="hb-wx-big">${WX(w.now.code, w.now.day)}</span><b>${w.now.temp}°</b> <span class="muted">${esc(w.now.text || '')}${w.now.feels != null ? `, feels ${w.now.feels}°` : ''}</span></p>
+          <p class="muted small">Today ${w.today.min}° to ${w.today.max}°${w.today.rain != null ? `, ${w.today.rain}% chance of rain` : ''}</p>
+          <div class="hb-hours">${(w.hours || []).map((x) => `<div><small>${esc(x.at)}</small><span>${WX(x.code, x.day)}</span><b>${x.temp}°</b>${x.rain ? `<small class="hb-rain">${x.rain}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>
+          <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min}°</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
+          <p class="muted tiny">${esc(w.source || '')}</p></section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
+        ${pawsP ? `<section class="hb-card hb-paws"><h2><a href="#/feeds">Feeds</a> <span class="hb-count">${pawsP.unread} unread</span></h2>
+          <ul class="hb-list">${pawsP.items.slice(0, 6).map((x) => `<li><a href="#/feeds/s/all/a/${esc(String(x.id))}"><b>${esc(x.title)}</b><small class="muted">${esc(x.feedTitle || '')} · ${relTime(x.published)}</small></a></li>`).join('') || '<li class="muted">All read.</li>'}</ul></section>` : ''}
+        ${meals ? `<section class="hb-card hb-meals"><h2><a href="#/shop">Meals</a></h2><ul class="hb-list">${meals.meals.length ? meals.meals.map((m) => `<li><span class="hb-tag">${esc(MEAL_DAY(m.day, meals.today))} ${esc(m.type)}</span> ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a>` : esc(m.title)}${m.totalMin ? ` <small class="muted">${m.totalMin} min</small>` : ''}</li>`).join('') : '<li class="muted">Nothing planned for the next few days.</li>'}</ul></section>` : ''}
+        ${parcels && parcels.parcels.length ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}</h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${p.url ? '</a>' : '</span>'}</li>`).join('') || '<li class="muted">Everything has arrived.</li>'}</ul></section>` : ''}
+        ${down.length ? `<section class="hb-card hb-down"><h2>Down</h2><ul class="hb-list">${down.map((x) => `<li>🔴 ${esc(x.host || x.name || '')}</li>`).join('')}</ul></section>` : ''}
+      </div>
+      <p class="muted tiny hb-updated">Updated ${relTime(Date.parse(d.updated) || Date.now())}</p>`;
+    if (tasksCard) tasksCard($('.hb-tasks-host', body));
+  };
+  let last = null;
+  async function load(fresh = false) {
+    try {
+      const d = await api('GET', `/api/v1/hub/home${fresh ? '?fresh=1' : ''}`);
+      if (!alive) return;
+      last = d; draw(d);
+      try { localStorage.setItem('dogear:hub:home', JSON.stringify(d)); } catch { /* full */ }
+    } catch (err) { if (alive && !last) body.innerHTML = errorBox(err, 'Home'); }
+    try {
+      const [subs, list] = await Promise.all([api('GET', '/api/v1/feeds/subs'), api('GET', '/api/v1/feeds/items?s=all&unread=1&n=6')]);
+      feedsLatest = { unread: subs.unread, items: list.items };
+      for (const it of list.items) if (!feedsState.byId.has(it.id)) feedsState.byId.set(it.id, it);
+    } catch { feedsLatest = null; }
+    if (alive && last) draw(last);
+    // "Needs you", part by part; hidden when nothing needs you.
+    const parts = ['sites', 'security', 'domains', 'repos', 'usage', 'backups', 'ci', 'tests'];
+    await Promise.all(parts.map(async (p) => {
+      try { const r = await api('GET', `/api/v1/hub/needs/${p}${fresh ? '?fresh=1' : ''}`); needs.set(p, r.needs || []); } catch { needs.delete(p); }
+    }));
+    if (alive && last) draw(last);
+  }
+  try { const c = JSON.parse(localStorage.getItem('dogear:hub:home') || 'null'); if (c) { last = c; draw(c); } } catch { /* ignore */ }
+  load();
+  const onClick = (e) => {
+    const a = e.target.closest('[data-act]');
+    if (!a) return;
+    if (a.dataset.act === 'hb-refresh') { e.preventDefault(); load(true); toast('Refreshing…'); }
+    if (a.dataset.act === 'hb-retry') { e.preventDefault(); load(true); }
+    if (a.dataset.act === 'hb-wx') e.preventDefault();
+  };
+  el.addEventListener('click', onClick);
+  const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 5 * 60e3);
+  return () => { alive = false; clearInterval(timer); el.removeEventListener('click', onClick); };
+}
+
+// ======================================================================
+// Feeds (Paws), Reeder-style: sources, timeline, reader
+// ======================================================================
+const feedsState = { subs: null, lists: new Map(), byId: new Map() };
+const STREAM_NAME = (s) => {
+  if (s === 'all') return 'All unread';
+  if (s === 'today') return 'Today';
+  if (s === 'starred') return 'Starred';
+  if (s.startsWith('label/')) return s.slice(6);
+  const f = feedsState.subs && feedsState.subs.feeds.find((x) => x.id === s);
+  return f ? f.title : 'Feed';
+};
+const imgUrl = (src, base) => { try { const u = new URL(src, base || undefined); return /^https?:$/.test(u.protocol) ? `/api/v1/feeds/img?u=${encodeURIComponent(u.href)}` : null; } catch { return null; } };
+
+// Article HTML, cleaned: a short allowlist of tags and attributes, pictures through
+// Dogear, links open outside. The page's CSP blocks scripts and inline handlers anyway.
+const KEEP = new Set(['P', 'BR', 'A', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'DEL', 'INS', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'CODE', 'IMG', 'FIGURE', 'FIGCAPTION', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION', 'HR', 'SUP', 'SUB', 'SPAN', 'DIV', 'SMALL', 'MARK', 'DL', 'DT', 'DD', 'ABBR', 'CITE', 'Q', 'KBD', 'TIME', 'SECTION', 'ARTICLE', 'ASIDE', 'HEADER', 'FOOTER', 'DETAILS', 'SUMMARY']);
+const DROP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'LINK', 'META', 'BASE', 'SVG', 'MATH', 'CANVAS']);
+export function cleanArticle(html, base) {
+  // Handlers come off as text first, so parsing doesn't log CSP reports (they would be blocked anyway).
+  const pre = String(html || '').replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  const doc = new DOMParser().parseFromString(`<div>${pre}</div>`, 'text/html');
+  const root = doc.body.firstElementChild || doc.body;
+  const walk = (node) => {
+    for (const el of [...node.children]) {
+      const tag = el.tagName;
+      if (DROP.has(tag)) { el.remove(); continue; }
+      if (tag === 'IFRAME' || tag === 'VIDEO' || tag === 'AUDIO') {
+        const src = el.getAttribute('src') || (el.querySelector('source') && el.querySelector('source').getAttribute('src')) || '';
+        let href = null; try { href = new URL(src, base || undefined).href; } catch { /* bad */ }
+        if (href && /^https?:/.test(href)) { const a = doc.createElement('a'); a.href = href; a.textContent = tag === 'IFRAME' ? `▶ Open embedded content (${new URL(href).hostname})` : `▶ Play ${tag === 'VIDEO' ? 'video' : 'audio'}`; const p = doc.createElement('p'); p.append(a); el.replaceWith(p); walk(p); } else el.remove();
+        continue;
+      }
+      if (tag === 'PICTURE') { const img = el.querySelector('img'); if (img) { el.replaceWith(img); walk({ children: [img] }); } else el.remove(); continue; }
+      if (!KEEP.has(tag)) { el.replaceWith(...el.childNodes); continue; }
+      for (const at of [...el.attributes]) {
+        const n = at.name.toLowerCase();
+        const ok = (tag === 'A' && n === 'href') || (tag === 'IMG' && (n === 'src' || n === 'alt' || n === 'width' || n === 'height')) || ((tag === 'TD' || tag === 'TH') && (n === 'colspan' || n === 'rowspan')) || (n === 'title') || (tag === 'TIME' && n === 'datetime');
+        if (!ok) el.removeAttribute(at.name);
+      }
+      if (tag === 'A') {
+        let href = el.getAttribute('href') || '';
+        try { href = new URL(href, base || undefined).href; } catch { href = ''; }
+        if (/^(https?:|mailto:)/i.test(href)) { el.setAttribute('href', href); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer'); } else el.removeAttribute('href');
+      }
+      if (tag === 'IMG') {
+        const src = imgUrl(el.getAttribute('src') || '', base);
+        if (!src) { el.remove(); continue; }
+        el.setAttribute('src', src); el.setAttribute('loading', 'lazy'); el.setAttribute('decoding', 'async');
+        const w = +el.getAttribute('width');
+        if (w && w < 3) { el.remove(); continue; } // tracking pixels
+      }
+      walk(el);
+    }
+  };
+  walk(root);
+  // Headings shrink one step so the article's own title stays the biggest.
+  for (const hh of [...root.querySelectorAll('h1,h2')]) { const n = doc.createElement('h3'); n.append(...hh.childNodes); hh.replaceWith(n); }
+  return root.innerHTML;
+}
+
+async function loadSubs(force = false) {
+  if (feedsState.subs && !force) return feedsState.subs;
+  feedsState.subs = await api('GET', '/api/v1/feeds/subs');
+  try { localStorage.setItem('dogear:fd:subs', JSON.stringify(feedsState.subs)); } catch { /* full */ }
+  return feedsState.subs;
+}
+function cachedSubs() { try { return JSON.parse(localStorage.getItem('dogear:fd:subs') || 'null'); } catch { return null; } }
+function adjustCounts(item, delta) {
+  const subs = feedsState.subs;
+  if (!subs || !delta) return;
+  subs.unread = Math.max(0, subs.unread + delta);
+  const f = subs.feeds.find((x) => x.id === item.feed);
+  if (f) { f.unread = Math.max(0, f.unread + delta); const fo = subs.folders.find((x) => x.name === f.folder); if (fo) fo.unread = Math.max(0, fo.unread + delta); }
+}
+
+export async function setRead(item, read) {
+  if (item.read === read) return;
+  item.read = read; adjustCounts(item, read ? -1 : 1);
+  document.dispatchEvent(new CustomEvent('dogear:feeds'));
+  try { await api('POST', '/api/v1/feeds/mark', { ids: [item.id], read }); } catch (err) { item.read = !read; adjustCounts(item, read ? 1 : -1); document.dispatchEvent(new CustomEvent('dogear:feeds')); fail(err); }
+}
+async function setStar(item, starred) {
+  item.starred = starred; document.dispatchEvent(new CustomEvent('dogear:feeds'));
+  try { await api('POST', '/api/v1/feeds/mark', { ids: [item.id], starred }); } catch (err) { item.starred = !starred; document.dispatchEvent(new CustomEvent('dogear:feeds')); fail(err); }
+}
+async function markMany(items, read) {
+  const todo = items.filter((i) => i.read !== read);
+  if (!todo.length) return;
+  for (const i of todo) { i.read = read; adjustCounts(i, read ? -1 : 1); }
+  document.dispatchEvent(new CustomEvent('dogear:feeds'));
+  try { for (let k = 0; k < todo.length; k += 400) await api('POST', '/api/v1/feeds/mark', { ids: todo.slice(k, k + 400).map((i) => i.id), read }); }
+  catch (err) { fail(err); }
+}
+
+export function mountFeeds(el, rest = '') {
+  // rest: '' | 's/<stream>' | 's/<stream>/a/<id>'
+  const m = /^s\/([^/]+)(?:\/a\/(\d+))?$/.exec(rest) || [];
+  const stream = m[1] ? decodeURIComponent(m[1]) : (PHONE() ? null : 'all');
+  const articleId = m[2] || null;
+  const depth = articleId ? 'reader' : stream && (m[1] || !PHONE()) ? 'list' : 'sources';
+  let alive = true;
+  let fetching = null;
+  el.innerHTML = `${pageBar('📰 Feeds')}<div class="fd-wrap" data-depth="${depth}" data-size="${pref('size', 'm')}">
+    <aside class="fd-sources" aria-label="Feeds"></aside><section class="fd-list" aria-label="Articles"></section><article class="fd-reader" aria-label="Article"></article></div>`;
+  const wrap = $('.fd-wrap', el);
+  const srcEl = $('.fd-sources', wrap);
+  const listEl = $('.fd-list', wrap);
+  const readEl = $('.fd-reader', wrap);
+  const unreadOnly = () => pref('unreadOnly', true) && stream !== 'starred';
+  const key = () => `${stream}|${unreadOnly() ? 'u' : 'a'}|${pref('oldest', false) ? 'o' : 'n'}`;
+
+  // ----- sources -----
+  function drawSources() {
+    const subs = feedsState.subs || cachedSubs();
+    if (!subs) { srcEl.innerHTML = '<p class="muted fd-pad">Loading…</p>'; return; }
+    const open = pref('openFolders', {});
+    const link = (s, label, n, icon = '', cls = '') => `<a class="fd-src${s === stream ? ' on' : ''} ${cls}" href="#/feeds/s/${encodeURIComponent(s)}" data-stream="${esc(s)}">${icon}<span>${esc(label)}</span>${n ? `<small>${n}</small>` : ''}</a>`;
+    const loose = subs.feeds.filter((f) => !f.folder);
+    srcEl.innerHTML = `<div class="fd-src-head"><h2>Feeds</h2><button type="button" class="icon-btn" data-act="fd-add" aria-label="Add a feed" title="Add a feed">${ICONS.plus}</button><button type="button" class="icon-btn" data-act="fd-more" aria-label="Feed options">${ICONS.dots}</button></div>
+      <nav class="fd-smart">${link('all', 'All unread', subs.unread, `<span class="fd-ic">${ICON.unread}</span>`)}${link('today', 'Today', 0, `<span class="fd-ic">${ICONS.calendar}</span>`)}${link('starred', 'Starred', 0, `<span class="fd-ic">${ICONS.star}</span>`)}</nav>
+      <nav class="fd-folders">${subs.folders.map((fo) => `<div class="fd-folder${open[fo.name] ? ' open' : ''}" data-folder="${esc(fo.name)}">
+        <div class="fd-folder-row"><button type="button" class="icon-btn tiny fd-twist" data-act="fd-twist" aria-label="Show feeds">${ICONS.chevron}</button>${link(`label/${fo.name}`, fo.name, fo.unread, '', 'fd-folder-link')}</div>
+        <div class="fd-folder-feeds">${subs.feeds.filter((f) => f.folder === fo.name).map((f) => link(f.id, f.title, f.unread, '', 'fd-feed')).join('')}</div></div>`).join('')}
+        ${loose.map((f) => link(f.id, f.title, f.unread, '', 'fd-feed fd-loose')).join('')}</nav>
+      ${subs.feeds.length ? '' : '<p class="muted fd-pad">No feeds yet. Add one with +.</p>'}`;
+  }
+
+  // ----- timeline -----
+  function items() { return feedsState.lists.get(key()) || null; }
+  function drawList() {
+    if (!stream) return;
+    const L = items();
+    const name = STREAM_NAME(stream);
+    listEl.innerHTML = `<div class="fd-list-head">${PHONE() ? `<a class="icon-btn" href="#/feeds" aria-label="All feeds">${ICONS.back}</a>` : ''}<h2>${esc(name)}</h2>
+      ${stream !== 'starred' ? `<button type="button" class="btn small ghost fd-toggle" data-act="fd-unread" title="Show unread only, or everything (U)">${unreadOnly() ? 'Unread' : 'All'}</button>` : ''}
+      <button type="button" class="icon-btn" data-act="fd-markall" aria-label="Mark all as read" title="Mark all as read (A)">${ICON.checkAll}</button>
+      <button type="button" class="icon-btn" data-act="fd-listmenu" aria-label="More">${ICONS.dots}</button></div>
+      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : L.items.length ? L.items.map(rowHtml).join('') + (L.more ? '<button type="button" class="btn ghost fd-more-btn" data-act="fd-loadmore">Load more</button>' : '<p class="muted small fd-end">That\'s everything.</p>') : `<div class="fd-empty"><p>🎉</p><p>${unreadOnly() ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>`;
+    const on = articleId && $(`.fd-row[data-id="${articleId}"]`, listEl);
+    if (on) { on.classList.add('on'); if (!PHONE()) on.scrollIntoView({ block: 'nearest' }); }
+    bindSwipes();
+  }
+  const rowHtml = (it) => `<a class="fd-row${it.read ? ' read' : ''}" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(it.id)}" data-id="${esc(it.id)}">
+    <span class="fd-row-dot">${it.starred ? `<span class="fd-star">${ICONS.star}</span>` : it.read ? '' : '<span class="fd-unread-dot"></span>'}</span>
+    <span class="fd-row-main"><small class="fd-row-meta">${esc(it.feedTitle)} · ${relTime(it.published)}</small><b class="fd-row-title">${esc(it.title)}</b>${pref('previews', true) && it.snippet ? `<span class="fd-row-snip">${esc(it.snippet)}</span>` : ''}</span>
+    ${pref('thumbs', true) && it.image ? `<img class="fd-thumb" alt="" loading="lazy" src="${esc(imgUrl(it.image, it.url) || '')}">` : ''}</a>`;
+  async function loadList(more = false) {
+    if (!stream) return;
+    const k = key();
+    const cur = feedsState.lists.get(k);
+    const q = new URLSearchParams({ s: stream, n: '40' });
+    if (unreadOnly()) q.set('unread', '1');
+    if (pref('oldest', false)) q.set('oldest', '1');
+    if (more && cur && cur.more) q.set('c', cur.more);
+    try {
+      const r = await api('GET', `/api/v1/feeds/items?${q}`);
+      if (!alive) return;
+      for (const it of r.items) feedsState.byId.set(it.id, feedsState.byId.get(it.id) ? Object.assign(feedsState.byId.get(it.id), it) : it);
+      const got = r.items.map((it) => feedsState.byId.get(it.id));
+      // Items read in this session stay in the unread list until it is reloaded, like Reeder.
+      feedsState.lists.set(k, { items: more && cur ? cur.items.concat(got.filter((x) => !cur.items.includes(x))) : got, more: r.more });
+      drawList();
+      if (articleId && !readEl.dataset.shown) drawReader();
+    } catch (err) {
+      if (alive) $('.fd-items', listEl) ? ($('.fd-items', listEl).innerHTML = errorBox(err, 'Feeds')) : (listEl.innerHTML = errorBox(err, 'Feeds'));
+    }
+  }
+
+  // ----- reader -----
+  function neighbours() {
+    const L = items();
+    const list = L ? L.items : [];
+    const i = list.findIndex((x) => x.id === articleId);
+    return { prev: i > 0 ? list[i - 1] : null, next: i >= 0 && i < list.length - 1 ? list[i + 1] : null, i, list };
+  }
+  function drawReader() {
+    if (!articleId) { readEl.innerHTML = PHONE() ? '' : '<div class="fd-reader-empty muted"><p>Pick an article.</p><p class="small">Keys: J/K next and previous, M read, S star, V open, A mark all read.</p></div>'; return; }
+    const it = feedsState.byId.get(articleId);
+    if (!it) {
+      readEl.innerHTML = '<p class="muted fd-pad">Loading…</p>';
+      // Not in the list being shown (already read, or opened from Home): fetch it on its own.
+      if (!fetching) {
+        fetching = api('GET', `/api/v1/feeds/item/${encodeURIComponent(articleId)}`).then((r) => { if (!alive) return; feedsState.byId.set(r.item.id, r.item); drawReader(); }, (err) => { if (alive) readEl.innerHTML = errorBox(err, 'This article'); });
+      }
+      return;
+    }
+    readEl.dataset.shown = '1';
+    const { prev, next } = neighbours();
+    if (!it.read && pref('markOnOpen', true)) setRead(it, true);
+    readEl.innerHTML = `<div class="fd-reader-bar">
+        ${PHONE() ? `<a class="icon-btn" href="#/feeds/s/${encodeURIComponent(stream)}" aria-label="Back to the list">${ICONS.back}</a>` : ''}
+        <button type="button" class="icon-btn" data-act="fd-read" aria-label="${it.read ? 'Mark unread' : 'Mark read'}" title="${it.read ? 'Mark unread' : 'Mark read'} (M)">${it.read ? ICON.read : ICON.unread}</button>
+        <button type="button" class="icon-btn${it.starred ? ' fd-on' : ''}" data-act="fd-star" aria-label="${it.starred ? 'Unstar' : 'Star'}" title="Star (S)">${ICONS.star}</button>
+        <span class="de-grow"></span>
+        <button type="button" class="icon-btn" data-act="fd-size" aria-label="Text size" title="Text size">${ICON.text}</button>
+        ${it.url ? `<button type="button" class="icon-btn" data-act="fd-share" aria-label="Share" title="Share">${ICONS.share}</button><a class="icon-btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open the original" title="Open the original (V)">${ICONS.open}</a>` : ''}
+        <button type="button" class="icon-btn" data-act="fd-prev" aria-label="Previous" title="Previous (K)" ${prev ? '' : 'disabled'}>${ICON.up}</button>
+        <button type="button" class="icon-btn" data-act="fd-next" aria-label="Next" title="Next (J)" ${next ? '' : 'disabled'}>${ICON.down}</button></div>
+      <div class="fd-article"><p class="fd-art-feed">${esc(it.feedTitle)}</p><h1>${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</h1>
+        <p class="muted small">${[it.author, new Date(it.published).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), `${it.minutes} min read`].filter(Boolean).map(esc).join(' · ')}</p>
+        ${it.audio ? `<p><a class="btn small" href="${esc(it.audio)}" target="_blank" rel="noopener noreferrer">▶ Play episode</a></p>` : ''}
+        <div class="fd-body">${cleanArticle(it.html, it.url)}</div>
+        ${next ? `<a class="fd-next-card" href="#/feeds/s/${encodeURIComponent(stream)}/a/${esc(next.id)}"><small class="muted">Next</small><b>${esc(next.title)}</b></a>` : '<p class="muted small fd-end">End of the list.</p>'}</div>`;
+    readEl.scrollTop = 0;
+  }
+
+  // ----- actions -----
+  const go = (s, id) => { location.hash = `#/feeds/s/${encodeURIComponent(s)}${id ? `/a/${id}` : ''}`; };
+  const step = (d) => { const { prev, next, list } = neighbours(); const t = d > 0 ? (articleId ? next : list[0]) : prev; if (t) go(stream, t.id); };
+  async function markAll() {
+    const L = items();
+    if (!(await confirmDialog(`Mark all of “${STREAM_NAME(stream)}” as read?`, 'Everything up to now in this list is marked read.', { ok: 'Mark all read' }))) return;
+    const s = stream === 'today' ? 'all' : stream;
+    if (stream === 'today' && L) { await markMany(L.items, true); }
+    else {
+      try { await api('POST', '/api/v1/feeds/mark-all', { s, before: Date.now() }); } catch (err) { fail(err); return; }
+      if (L) for (const i of L.items) if (!i.read) { i.read = true; }
+      await loadSubs(true).catch(() => {});
+    }
+    drawSources(); drawList();
+  }
+  async function addFeed() {
+    const url = await promptDialog('Add a feed', { placeholder: 'https://example.com or its feed address', ok: 'Add', label: 'Site or feed address' });
+    if (!url) return;
+    const folders = (feedsState.subs && feedsState.subs.folders) || [];
+    let folder = '';
+    if (folders.length) folder = (await promptDialog('Folder (optional)', { placeholder: folders.map((f) => f.name).join(', '), ok: 'Add', label: 'Folder name' })) || '';
+    try {
+      await api('POST', '/api/v1/feeds/subscribe', { url: /^https?:/i.test(url) ? url : `https://${url}`, folder: folder.trim() || undefined });
+      toast('Feed added. New articles arrive at the next refresh.');
+      await loadSubs(true); drawSources();
+    } catch (err) { fail(err); }
+  }
+  function feedMenu(anchor, s) {
+    const subs = feedsState.subs; if (!subs) return;
+    const feed = subs.feeds.find((f) => f.id === s);
+    const folderName = s.startsWith('label/') ? s.slice(6) : null;
+    menu(anchor, [
+      { label: 'Mark all as read', icon: ICON.checkAll, onClick: () => { if (s === stream) markAll(); else go(s); } },
+      feed ? { label: 'Rename…', icon: '✎', onClick: async () => { const t = await promptDialog('Rename feed', { value: feed.title }); if (t) { await api('POST', '/api/v1/feeds/edit', { id: feed.id, title: t }).catch(fail); await loadSubs(true); drawSources(); } } } : null,
+      feed ? { label: 'Move to folder…', icon: '📁', onClick: async () => { const t = await promptDialog('Folder', { value: feed.folder || '', placeholder: 'Leave empty for none' }); if (t !== null && t !== undefined) { await api('POST', '/api/v1/feeds/edit', { id: feed.id, folder: t.trim() }).catch(fail); await loadSubs(true); drawSources(); } } } : null,
+      feed && feed.site ? { label: 'Open website', icon: ICONS.open, onClick: () => window.open(feed.site, '_blank', 'noopener') } : null,
+      folderName ? { label: 'Rename folder…', icon: '✎', onClick: async () => { const t = await promptDialog('Rename folder', { value: folderName }); if (t && t !== folderName) { await api('POST', '/api/v1/feeds/folder', { from: folderName, to: t }).catch(fail); await loadSubs(true); if (stream === s) go(`label/${t}`); else drawSources(); } } } : null,
+      folderName ? { label: 'Remove folder (keep feeds)', icon: ICONS.trash, danger: true, onClick: async () => { if (await confirmDialog(`Remove the folder “${folderName}”?`, 'Its feeds stay, outside any folder.', { ok: 'Remove', danger: true })) { await api('POST', '/api/v1/feeds/folder', { name: folderName, remove: true }).catch(fail); await loadSubs(true); drawSources(); } } } : null,
+      feed ? '-' : null,
+      feed ? { label: 'Unsubscribe', icon: ICONS.trash, danger: true, onClick: async () => { if (await confirmDialog(`Unsubscribe from “${feed.title}”?`, 'Its articles go too.', { ok: 'Unsubscribe', danger: true })) { await api('POST', '/api/v1/feeds/edit', { id: feed.id, unsubscribe: true }).catch(fail); await loadSubs(true); if (stream === s) go('all'); else drawSources(); } } } : null,
+    ]);
+  }
+  function optionsMenu(anchor) {
+    const flip = (k, d) => () => { setPref(k, !pref(k, d)); feedsState.lists.clear(); drawList(); loadList(); };
+    menu(anchor, [
+      { heading: 'Articles' },
+      { label: 'Show unread only', checked: pref('unreadOnly', true), onClick: flip('unreadOnly', true) },
+      { label: 'Oldest first', checked: pref('oldest', false), onClick: flip('oldest', false) },
+      { label: 'Mark read when opened', checked: pref('markOnOpen', true), onClick: () => setPref('markOnOpen', !pref('markOnOpen', true)) },
+      { label: 'Mark read while scrolling', checked: pref('markOnScroll', false), onClick: () => setPref('markOnScroll', !pref('markOnScroll', false)) },
+      { label: 'Show previews', checked: pref('previews', true), onClick: () => { setPref('previews', !pref('previews', true)); drawList(); } },
+      { label: 'Show pictures', checked: pref('thumbs', true), onClick: () => { setPref('thumbs', !pref('thumbs', true)); drawList(); } },
+      '-',
+      { label: 'Refresh feeds and counts', icon: ICONS.history, onClick: async () => { feedsState.lists.clear(); await loadSubs(true).catch(fail); drawSources(); loadList(); } },
+      { label: 'Open Paws', icon: ICONS.open, onClick: () => window.open('https://paws.adrianlam.com/', '_blank', 'noopener') },
+    ]);
+  }
+  function rowMenu(anchor, it) {
+    const { list } = neighbours();
+    const i = (items() ? items().items : []).indexOf(it);
+    menu(anchor, [
+      { label: it.read ? 'Mark unread' : 'Mark read', icon: it.read ? ICON.unread : ICON.read, onClick: () => setRead(it, !it.read) },
+      { label: it.starred ? 'Unstar' : 'Star', icon: ICONS.star, onClick: () => setStar(it, !it.starred) },
+      { label: 'Mark all above as read', icon: ICON.up, onClick: () => markMany((items() || { items: [] }).items.slice(0, i), true) },
+      { label: 'Mark all below as read', icon: ICON.down, onClick: () => markMany((items() || { items: [] }).items.slice(i + 1), true) },
+      '-',
+      it.url ? { label: 'Open the original', icon: ICONS.open, onClick: () => window.open(it.url, '_blank', 'noopener') } : null,
+      it.url ? { label: 'Copy link', icon: ICONS.link, onClick: () => navigator.clipboard.writeText(it.url).then(() => toast('Link copied'), fail) } : null,
+      { label: `More from ${it.feedTitle || 'this feed'}`, icon: ICON.feeds, onClick: () => go(it.feed) },
+    ].filter(Boolean), { align: 'end' });
+    void list;
+  }
+  function sizeMenu(anchor) {
+    const set = (v) => () => { setPref('size', v); wrap.dataset.size = v; };
+    const cur = pref('size', 'm');
+    menu(anchor, [['s', 'Small'], ['m', 'Medium'], ['l', 'Large'], ['xl', 'Extra large']].map(([v, l]) => ({ label: l, checked: cur === v, onClick: set(v) })), { align: 'end' });
+  }
+
+  // Swipe a row on touch: right = read/unread, left = star.
+  function bindSwipes() {
+    if (!('ontouchstart' in window)) return;
+    for (const row of $$('.fd-row', listEl)) {
+      let x0 = 0, y0 = 0, dx = 0, moving = false;
+      row.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; moving = false; }, { passive: true });
+      row.addEventListener('touchmove', (e) => {
+        const x = e.touches[0].clientX - x0, y = e.touches[0].clientY - y0;
+        if (!moving && Math.abs(x) > 12 && Math.abs(x) > Math.abs(y) * 1.5) moving = true;
+        if (moving) { dx = Math.max(-110, Math.min(110, x)); row.style.transform = `translateX(${dx}px)`; row.dataset.swipe = dx > 60 ? 'read' : dx < -60 ? 'star' : ''; }
+      }, { passive: true });
+      row.addEventListener('touchend', () => {
+        row.style.transform = ''; const act = row.dataset.swipe; row.dataset.swipe = '';
+        if (!moving) return;
+        row.addEventListener('click', (e) => e.preventDefault(), { once: true, capture: true });
+        const it = feedsState.byId.get(row.dataset.id);
+        if (it && act === 'read') setRead(it, !it.read);
+        if (it && act === 'star') setStar(it, !it.starred);
+      });
+    }
+  }
+
+  // Mark read while scrolling: rows that scroll off the top.
+  let io = null;
+  function watchScroll() {
+    if (io) io.disconnect();
+    if (!pref('markOnScroll', false) || !('IntersectionObserver' in window)) return;
+    io = new IntersectionObserver((ents) => {
+      for (const e of ents) if (!e.isIntersecting && e.boundingClientRect.bottom < (e.rootBounds ? e.rootBounds.top : 0) + 4) { const it = feedsState.byId.get(e.target.dataset.id); if (it && !it.read) setRead(it, true); }
+    }, { root: listEl, threshold: 0 });
+    for (const r of $$('.fd-row', listEl)) io.observe(r);
+  }
+
+  const onClick = (e) => {
+    const a = e.target.closest('[data-act]');
+    if (!a) {
+      const row = e.target.closest('.fd-row');
+      if (row && (e.metaKey || e.ctrlKey)) { const it = feedsState.byId.get(row.dataset.id); if (it && it.url) { e.preventDefault(); window.open(it.url, '_blank', 'noopener'); } }
+      return;
+    }
+    const it = articleId && feedsState.byId.get(articleId);
+    switch (a.dataset.act) {
+      case 'fd-add': e.preventDefault(); addFeed(); break;
+      case 'fd-more': e.preventDefault(); optionsMenu(a); break;
+      case 'fd-twist': { e.preventDefault(); const f = a.closest('.fd-folder'); f.classList.toggle('open'); const o = pref('openFolders', {}); o[f.dataset.folder] = f.classList.contains('open'); setPref('openFolders', o); break; }
+      case 'fd-unread': e.preventDefault(); setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); loadList(); break;
+      case 'fd-markall': e.preventDefault(); markAll(); break;
+      case 'fd-listmenu': e.preventDefault(); optionsMenu(a); break;
+      case 'fd-loadmore': e.preventDefault(); a.disabled = true; a.textContent = 'Loading…'; loadList(true); break;
+      case 'fd-read': if (it) setRead(it, !it.read); break;
+      case 'fd-star': if (it) setStar(it, !it.starred); break;
+      case 'fd-size': sizeMenu(a); break;
+      case 'fd-share': if (it) { if (navigator.share) navigator.share({ title: it.title, url: it.url }).catch(() => {}); else navigator.clipboard.writeText(it.url).then(() => toast('Link copied'), fail); } break;
+      case 'fd-prev': step(-1); break;
+      case 'fd-next': step(1); break;
+      case 'hb-retry': e.preventDefault(); loadSubs(true).then(drawSources, () => {}); loadList(); break;
+      default:
+    }
+  };
+  const onContext = (e) => {
+    const row = e.target.closest('.fd-row');
+    if (row) { e.preventDefault(); const it = feedsState.byId.get(row.dataset.id); if (it) rowMenu({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY, width: 0, height: 0 }, it); return; }
+    const src = e.target.closest('.fd-src[data-stream]');
+    if (src && !['all', 'today', 'starred'].includes(src.dataset.stream)) { e.preventDefault(); feedMenu({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY, width: 0, height: 0 }, src.dataset.stream); }
+  };
+  // Long press = the same menus on touch.
+  let pressT = 0;
+  const onTouchStart = (e) => {
+    const t = e.target.closest('.fd-row, .fd-src[data-stream]');
+    if (!t) return;
+    const touch = e.touches[0];
+    pressT = setTimeout(() => { t.addEventListener('click', (ev) => ev.preventDefault(), { once: true, capture: true }); onContext({ target: t, clientX: touch.clientX, clientY: touch.clientY, preventDefault() {} }); }, 520);
+  };
+  const cancelPress = () => clearTimeout(pressT);
+  const onKey = (e) => {
+    if (e.target.closest('input, textarea, [contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const it = articleId && feedsState.byId.get(articleId);
+    const k = e.key.toLowerCase();
+    if (k === 'j' || k === 'arrowdown' && !articleId) { e.preventDefault(); step(1); }
+    else if (k === 'k') { e.preventDefault(); step(-1); }
+    else if (k === 'm' && it) setRead(it, !it.read);
+    else if (k === 's' && it) setStar(it, !it.starred);
+    else if (k === 'v' && it && it.url) window.open(it.url, '_blank', 'noopener');
+    else if (k === 'a' && e.shiftKey === false && stream) markAll();
+    else if (k === 'u' && stream !== 'starred') { setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); loadList(); }
+    else if (k === 'r') { feedsState.lists.clear(); loadSubs(true).then(drawSources, () => {}); loadList(); }
+  };
+  const onChange = () => { if (!alive) return; drawSources(); if (stream) drawList(); if (articleId) { const it = feedsState.byId.get(articleId); const r = $('[data-act="fd-read"]', readEl); if (it && r) r.innerHTML = it.read ? ICON.read : ICON.unread; const s = $('[data-act="fd-star"]', readEl); if (it && s) s.classList.toggle('fd-on', it.starred); } watchScroll(); };
+  el.addEventListener('click', onClick);
+  el.addEventListener('contextmenu', onContext);
+  el.addEventListener('touchstart', onTouchStart, { passive: true });
+  el.addEventListener('touchend', cancelPress);
+  el.addEventListener('touchmove', cancelPress, { passive: true });
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('dogear:feeds', onChange);
+
+  drawSources();
+  if (stream) drawList();
+  drawReader();
+  loadSubs(!feedsState.subs).then(() => { if (alive) drawSources(); }, (err) => { if (alive && !feedsState.subs && !cachedSubs()) srcEl.innerHTML = errorBox(err, 'Feeds'); if (alive && err && err.code === 'not_set_up') listEl.innerHTML = errorBox(err, 'Feeds'); });
+  if (stream && !items()) loadList(); else { watchScroll(); }
+  return () => { alive = false; if (io) io.disconnect(); document.removeEventListener('keydown', onKey); document.removeEventListener('dogear:feeds', onChange); el.removeEventListener('click', onClick); el.removeEventListener('contextmenu', onContext); };
+}
+
+// ======================================================================
+// Shopping (Chow's lists)
+// ======================================================================
+export function mountShop(el, rest = '') {
+  let alive = true;
+  let listId = rest ? decodeURIComponent(rest) : pref('shopList', null);
+  let data = null;
+  let lists = null;
+  let rev = 0;
+  el.innerHTML = `${pageBar('🛒 Shopping')}<div class="sh-wrap"><p class="muted fd-pad">Loading…</p></div>`;
+  const wrap = $('.sh-wrap', el);
+
+  function drawPicker() {
+    wrap.innerHTML = `<div class="sh-head"><h1>Shopping</h1></div>
+      <ul class="sh-lists">${lists.map((l) => `<li><a href="#/shop/${esc(l.id)}"><b>${esc(l.name)}</b><small class="muted">${esc(l.household || '')}</small><span class="sh-open">${l.open || ''}</span></a></li>`).join('') || '<li class="muted">No lists yet. Make one in Chow.</li>'}</ul>
+      <p class="small"><a href="https://chow.adrianlam.com/#/lists" target="_blank" rel="noopener">Open Chow ↗</a></p>`;
+  }
+  function draw() {
+    if (!data) return;
+    const groups = new Map();
+    const open = data.items.filter((i) => !i.checked);
+    const done = data.items.filter((i) => i.checked);
+    for (const i of open) { const a = i.aisle || 'Other'; if (!groups.has(a)) groups.set(a, []); groups.get(a).push(i); }
+    const order = [...(data.aisles || []), ...[...groups.keys()].filter((a) => !(data.aisles || []).includes(a))].filter((a) => groups.has(a));
+    const row = (i) => `<li class="sh-item${i.checked ? ' done' : ''}" data-id="${esc(i.id)}"><label><input type="checkbox" ${i.checked ? 'checked' : ''} data-act="sh-tick"><span><span class="sh-text">${esc(i.text)}</span>${i.note ? ` <small class="muted">${esc(i.note)}</small>` : ''}</span></label><button type="button" class="icon-btn tiny sh-del" data-act="sh-del" aria-label="Remove">${ICONS.close}</button></li>`;
+    wrap.innerHTML = `<div class="sh-head">${lists && lists.length > 1 ? `<a class="icon-btn" href="#/shop" data-act="sh-all" aria-label="All lists">${ICONS.back}</a>` : ''}<h1>${esc(data.list.name)}</h1><span class="de-grow"></span>
+        <a class="icon-btn" href="${esc(data.list.url || 'https://chow.adrianlam.com/#/lists')}" target="_blank" rel="noopener" aria-label="Open in Chow" title="Open in Chow">${ICONS.open}</a></div>
+      <form class="sh-add" data-act="sh-add"><input type="text" name="t" placeholder="Add an item, e.g. 2 kg potatoes" autocomplete="off" enterkeyhint="done" aria-label="Add an item"><button type="submit" class="btn primary small">Add</button></form>
+      ${data.list.recipes && data.list.recipes.length ? `<p class="muted small sh-recipes">For: ${data.list.recipes.map(esc).join(', ')}</p>` : ''}
+      ${order.map((a) => `<section class="sh-aisle"><h2>${esc(a)}</h2><ul>${groups.get(a).map(row).join('')}</ul></section>`).join('') || '<p class="muted">Nothing to buy. 🎉</p>'}
+      ${done.length ? `<details class="sh-done"${pref('shopDoneOpen', false) ? ' open' : ''}><summary>In the trolley (${done.length})</summary><ul>${done.map(row).join('')}</ul></details>` : ''}`;
+    const d = $('.sh-done', wrap);
+    if (d) d.addEventListener('toggle', () => setPref('shopDoneOpen', d.open));
+  }
+  async function load() {
+    try {
+      if (!lists) lists = (await api('GET', '/api/v1/shop/lists')).lists;
+      if (!alive) return;
+      if (!listId || !lists.some((l) => l.id === listId)) listId = lists.length === 1 ? lists[0].id : null;
+      if (!listId) { drawPicker(); return; }
+      setPref('shopList', listId);
+      data = await api('GET', `/api/v1/shop/lists/${encodeURIComponent(listId)}`);
+      rev = data.list.rev;
+      if (alive) draw();
+    } catch (err) { if (alive) wrap.innerHTML = errorBox(err, 'Shopping'); }
+  }
+  async function poll() {
+    if (!alive || !listId || !data || document.visibilityState !== 'visible' || busy) return;
+    try { const r = await api('GET', `/api/v1/shop/lists/${encodeURIComponent(listId)}/rev`); if (r.rev !== rev) { const keep = $('.sh-add input', wrap); const typed = keep ? keep.value : ''; data = await api('GET', `/api/v1/shop/lists/${encodeURIComponent(listId)}`); rev = data.list.rev; draw(); if (typed) { const i = $('.sh-add input', wrap); i.value = typed; } } } catch { /* offline */ }
+  }
+  let busy = 0;
+  const onClick = async (e) => {
+    const a = e.target.closest('[data-act]');
+    if (!a) return;
+    const li = a.closest('.sh-item');
+    const it = li && data && data.items.find((x) => x.id === li.dataset.id);
+    if (a.dataset.act === 'sh-tick' && it) {
+      it.checked = a.checked; draw(); busy++;
+      try { await api('PUT', `/api/v1/shop/items/${encodeURIComponent(it.id)}`, { checked: it.checked }); rev = -1; } catch (err) { it.checked = !it.checked; draw(); fail(err); } finally { busy--; }
+    }
+    if (a.dataset.act === 'sh-del' && it) {
+      data.items = data.items.filter((x) => x !== it); draw(); busy++;
+      try { await api('DELETE', `/api/v1/shop/items/${encodeURIComponent(it.id)}`); rev = -1; } catch (err) { fail(err); load(); } finally { busy--; }
+    }
+    if (a.dataset.act === 'sh-all') { e.preventDefault(); listId = null; setPref('shopList', null); data = null; location.hash = '#/shop/'; drawPicker(); }
+    if (a.dataset.act === 'hb-retry') { lists = null; load(); }
+  };
+  const onSubmit = async (e) => {
+    if (!e.target.matches('.sh-add')) return;
+    e.preventDefault();
+    const input = $('input', e.target);
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = ''; busy++;
+    try { data = await api('POST', `/api/v1/shop/lists/${encodeURIComponent(listId)}/items`, { text }); rev = data.list.rev; draw(); $('.sh-add input', wrap).focus(); }
+    catch (err) { input.value = text; fail(err); } finally { busy--; }
+  };
+  el.addEventListener('click', onClick);
+  el.addEventListener('submit', onSubmit);
+  const timer = setInterval(poll, 8000);
+  load();
+  return () => { alive = false; clearInterval(timer); el.removeEventListener('click', onClick); el.removeEventListener('submit', onSubmit); };
+}
+void IN_APP;

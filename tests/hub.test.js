@@ -160,3 +160,18 @@ test('helpers: stream ids, item shape, weather shape', () => {
   assert.equal(w.hours[0].temp, 22);
   assert.equal(w.days[0].text, 'Light rain');
 });
+
+test('Feeds: one article by id, and list pictures skip tracking pixels', async () => {
+  const { fakePaws: rich } = await import('../.github/hub-fakes.mjs');
+  const api = client(freshEnv({ PAWS: rich(), PAWS_APP_PASSWORD: 'x' }));
+  let r = await api('GET', '/api/v1/feeds/item/102');
+  assert.equal(r.status, 200);
+  assert.equal(r.data.item.id, '102');
+  assert.equal(r.data.item.image, null); // only the 1x1 pixel in that one
+  r = await api('GET', '/api/v1/feeds/item/100');
+  assert.match(r.data.item.image, /images\.example\.com/);
+  r = await api('GET', '/api/v1/feeds/item/999');
+  assert.equal(r.status, 404);
+  r = await api('GET', '/api/v1/feeds/item/abc');
+  assert.equal(r.status, 404);
+});
