@@ -268,7 +268,7 @@ function bestSrc(img, picture) {
 }
 // Lines that are only an advert marker ("Advertisement", "Story continues below", ...).
 // Also The Age / SMH "gift article" and sharing prompts.
-const PROMO_LINE = /^(no gift articles left|you('|’)ve used all your gift articles[^]*|gift this article[^]*|you have \d+ gift articles? (left|remaining)[^]*|share this article[^]*|save articles? for later[^]*|add articles to your saved list[^]*|copy link|license this article|we're sorry, this feature is currently unavailable[^]*)\.?$/i;
+const PROMO_LINE = /^(no gift articles left|you('|’)ve used all (of )?your gift articles[^]*|\d+ more will become available[^]*|you have reached your maximum number of saved items[^]*|remove items from your saved list[^]*|\d+ ?\/ ?\d+|gift this article[^]*|you have \d+ gift articles? (left|remaining)[^]*|share this article[^]*|save articles? for later[^]*|add articles to your saved list[^]*|copy link|license this article|we're sorry, this feature is currently unavailable[^]*)\.?$/i;
 const AD_LINE = /^(advertisement|advertisment|advert|sponsored( content)?|ad|ads|story continues below( advertisement)?|article continues below( advertisement)?|continue reading below|scroll to continue( with content)?)\.?$/i;
 
 // A post that is just a picture (a comic, a photo of the day): no banner on top, no full-text fetch.
