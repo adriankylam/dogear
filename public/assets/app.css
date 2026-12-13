@@ -1011,8 +1011,8 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .fd-confirm-cancel { background: var(--hover); color: var(--mini-text); }
 /* Phone article: the round buttons float over the top; the heading starts right under them (no gap). */
 @media (max-width: 700px) {
-  .fd-rtop { padding: 6px 12px; margin-bottom: -42px; }
-  .fd-particle .fd-phead2 { padding-top: 40px; }
+  .fd-rtop { padding: 4px 12px; margin-bottom: -38px; }
+  .fd-particle .fd-phead2 { padding-top: 36px; }
   /* Article buttons the same height as the list's filter toggles (30 px). */
   .fd-rtop .fd-circ { width: 30px; height: 30px; }
   .fd-rtop .fd-pill, .fd-rtools .fd-pill { padding: 2px 4px; border-radius: 16px; }
