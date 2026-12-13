@@ -76,6 +76,8 @@ enum Howl {
     /// cancelled); "glance" refreshes the Howl widget.
     static func handleBackground(_ userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         guard let howl = userInfo["howl"] as? [String: Any] else { return .noData }
+        // A cleared or acknowledged alert changes the unread count on the icon.
+        if let link = Keychain.load() { await Badge.refresh(link: link) }
         if let clear = howl["clear"] as? Int {
             let center = UNUserNotificationCenter.current()
             let ids = await center.deliveredNotifications()
