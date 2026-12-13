@@ -37,10 +37,15 @@ targets:
     dependencies:
       - target: DogearWidget
       - target: DogearShare
+      - target: DogearAlerts
     entitlements:
       path: Dogear/Dogear.entitlements
       properties:
         keychain-access-groups: ["$(AppIdentifierPrefix)com.adrianlam.dogear.shared"]
+        # Howl alerts: Apple push, and Time Sensitive for high and emergency alerts (no
+        # approval needed). Critical Alerts would need Apple's approval first.
+        aps-environment: production
+        com.apple.developer.usernotifications.time-sensitive: true
     info:
       path: Dogear/Info.plist
       properties:
@@ -49,7 +54,7 @@ targets:
         # servers must be https (Link.swift refuses anything else).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        UIBackgroundModes: [fetch]
+        UIBackgroundModes: [fetch, remote-notification]
         UIApplicationShortcutItems:
           - UIApplicationShortcutItemType: com.adrianlam.dogear.note
             UIApplicationShortcutItemTitle: New note
@@ -114,6 +119,25 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
+  # Howl alerts: adds the alert's picture before the notification shows.
+  DogearAlerts:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DogearAlerts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.adrianlam.dogear.alerts
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Dogear
+        SKIP_INSTALL: YES
+    info:
+      path: DogearAlerts/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   DogearTests:
     type: bundle.unit-test
     platform: iOS

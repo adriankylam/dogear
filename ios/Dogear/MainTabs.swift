@@ -97,6 +97,7 @@ struct MainTabs: View {
             case .pages, .last: tabs.selected = .browse
             }
         }
+        .task { await Howl.register(link: session.link) }
         .onChange(of: actions.pending) { _, _ in pickTabForAction() }
         .onChange(of: session.openRoute) { _, route in open(route) }
     }
@@ -130,6 +131,10 @@ struct MainTabs: View {
             showInbox(); session.openRoute = nil
         } else if isOwner, route == "#/home" {
             tabs.selected = .home; session.openRoute = nil
+        } else if isOwner, route.hasPrefix("#/alerts") {
+            // Howl alerts live on the Home tab (its Alerts card opens the full list).
+            tabs.selected = .home; session.openRoute = nil
+            DispatchQueue.main.async { WebHost.shared.show(route: route) }
         } else if isOwner, route.hasPrefix("#/feeds") {
             tabs.selected = .feeds; session.openRoute = nil
             if route != "#/feeds" { DispatchQueue.main.async { WebHost.shared.show(route: route) } }

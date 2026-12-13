@@ -161,5 +161,8 @@ struct DogearTasksWidget: Widget {
 
 @main
 struct DogearWidgets: WidgetBundle {
-    var body: some Widget { DogearTasksWidget() }
+    var body: some Widget {
+        DogearTasksWidget()
+        HowlGlanceWidget()
+    }
 }

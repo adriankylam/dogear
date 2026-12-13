@@ -57,7 +57,9 @@
     // have that entrypoint deployed first).
     { "binding": "PAWS", "service": "paws", "entrypoint": "PawsReader" },
     // Shopping: Chow's lists (chow must have the ChowShop entrypoint deployed first).
-    { "binding": "CHOW", "service": "chow", "entrypoint": "ChowShop" }
+    { "binding": "CHOW", "service": "chow", "entrypoint": "ChowShop" },
+    // Alerts: Howl's owner API (src/alerts.js; howl must be deployed first).
+    { "binding": "HOWL", "service": "howl", "entrypoint": "HowlApp" }
   ],
   // Home tab: the homepage's daily briefing (key home:briefing), read only. Same namespace as
   // adrianlam.com's HOME binding.

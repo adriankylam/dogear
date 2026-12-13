@@ -130,6 +130,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var open: (@MainActor (String) -> Void)?
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if await Howl.respond(response, open: open) { return }
         let route = response.notification.request.content.userInfo["route"] as? String ?? "#/tasks"
         await MainActor.run { open?(route) }
     }

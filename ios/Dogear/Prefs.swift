@@ -207,6 +207,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         config.delegateClass = SceneDelegate.self
         return config
     }
+
+    // Howl alerts: iOS hands over the push token (Howl.register asks for it on each launch).
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { await Howl.didRegister(token: deviceToken) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+
+    // Silent Howl pushes: clear an acknowledged alert, refresh the glance widget.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        await Howl.handleBackground(userInfo)
+    }
 }
 
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {

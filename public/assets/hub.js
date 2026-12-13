@@ -15,6 +15,7 @@ const pageBar = (title) => `<div class="de-pagebar hb-pagebar"><button type="but
 
 const ICON = {
   feeds: '<svg viewBox="0 0 24 24"><path d="M5 5a14 14 0 0 1 14 14M5 10.5a8.5 8.5 0 0 1 8.5 8.5"/><circle cx="6" cy="18" r="1.4"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg>',
   cart: '<svg viewBox="0 0 24 24"><path d="M3.5 4.5h2l2.2 10.5h10l2-7.5H6.6"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="16.5" cy="19" r="1.4"/></svg>',
   unread: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/></svg>',
   read: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="none"/></svg>',
@@ -51,7 +52,7 @@ const dayName = (iso) => { const d = new Date(`${iso}T12:00:00`); const t = new 
 const MEAL_DAY = (iso, today) => (iso === today ? 'Today' : dayName(iso));
 
 // No feed card here: articles live in the Feeds tab (Adrian, 13 Dec).
-export function mountHome(el, { tasksCard } = {}) {
+export function mountHome(el, { tasksCard, alertsCard } = {}) {
   let alive = true;
   const needs = new Map();
   el.innerHTML = `${pageBar('🏠 Home')}<div class="hb-home"><div class="hb-loading muted">Loading…</div></div>`;
@@ -75,6 +76,7 @@ export function mountHome(el, { tasksCard } = {}) {
         ${minor.length ? `<p class="muted small hb-minor">${minor.map((n) => esc(n.title || n.text || '')).join(' · ')}</p>` : ''}</section>` : ''}
       <div class="hb-grid">
         <section class="hb-card hb-tasks"><h2><a href="#/tasks">Tasks</a></h2><div class="hb-tasks-host"></div></section>
+        ${alertsCard ? '<section class="hb-card hb-alerts"><h2><a href="#/alerts">Alerts</a></h2><div class="hb-alerts-host"></div></section>' : ''}
         ${w.now ? `<section class="hb-card hb-weather"><h2>Weather <span class="muted small">${esc(w.place || '')}</span></h2>
           <p class="hb-wx-line"><span class="hb-wx-big">${WX(w.now.code, w.now.day)}</span><b>${w.now.temp}°</b> <span class="muted">${esc(w.now.text || '')}${w.now.feels != null ? `, feels ${w.now.feels}°` : ''}</span></p>
           <p class="muted small">Today ${w.today.min}° to ${w.today.max}°${w.today.rain != null ? `, ${w.today.rain}% chance of rain` : ''}</p>
@@ -87,6 +89,7 @@ export function mountHome(el, { tasksCard } = {}) {
       </div>
       <p class="muted tiny hb-updated">Updated ${relTime(Date.parse(d.updated) || Date.now())}</p>`;
     if (tasksCard) tasksCard($('.hb-tasks-host', body));
+    if (alertsCard) alertsCard($('.hb-alerts-host', body));
   };
   let last = null;
   async function load(fresh = false) {

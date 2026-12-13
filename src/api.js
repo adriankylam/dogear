@@ -7,6 +7,7 @@ import { taskRoutes } from './tasks.js';
 import { pushRoutes } from './push.js';
 import { parkRoutes } from './park.js';
 import { hubRoutes } from './hub.js';
+import { alertRoutes } from './alerts.js';
 import { keyRoutes } from './keys.js';
 import { quickRoutes } from './taskapi.js';
 import { vikunjaRoutes } from './vikunja.js';
@@ -193,6 +194,7 @@ export function makeApi() {
   return router({
     ...parkRoutes({ createPages, randomKey, limits: LIMITS }),
     ...hubRoutes,
+    ...alertRoutes,
     ...spaceRoutes,
     ...deviceRoutes,
     ...taskRoutes,

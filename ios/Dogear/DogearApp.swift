@@ -13,6 +13,7 @@ struct DogearApp: App {
     init() {
         Reminders.registerBackground()
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
+        UNUserNotificationCenter.current().setNotificationCategories(Howl.categories)
     }
 
     var body: some Scene {

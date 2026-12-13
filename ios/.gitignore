@@ -6,3 +6,4 @@ build/
 DogearWidget/Info.plist
 DogearShare/Info.plist
 *.entitlements
+DogearAlerts/Info.plist

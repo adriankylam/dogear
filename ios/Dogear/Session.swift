@@ -47,6 +47,7 @@ final class Session: ObservableObject {
         switch url.host {
         case "pair": pair(with: url.absoluteString)
         case "tasks": openRoute = "#/tasks"
+        case "alerts": openRoute = "#/alerts"
         default: break
         }
     }

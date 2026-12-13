@@ -10,6 +10,7 @@ import { STARTERS, starterBlocks } from './templates.js';
 import { importFiles, exportAll, exportPageMd } from './transfer.js';
 import { tasks, taskNav, mountTasks, newProject, quickAddDialog, homeTasks } from './tasks.js';
 import { mountHome, mountFeeds, mountShop, HUB_ICONS } from './hub.js';
+import { mountAlerts, sanitizeHtml } from './alerts.js';
 
 // Inside the iPhone or iPad app (it sets data-shell before the page loads).
 const IN_APP = document.documentElement.dataset.shell === 'ios';
@@ -392,7 +393,7 @@ function markActive() {
   $$('[data-nav]', side).forEach((a) => a.classList.toggle('active', location.hash === `#/${a.dataset.nav}`));
   // Today and Upcoming are part of the main task list now.
   if (/^#\/tasks\/(today|upcoming)$/.test(location.hash)) $$('[data-nav="tasks"]', side).forEach((a) => a.classList.add('active'));
-  const hub = /^#\/(feeds|shop)\//.exec(location.hash);
+  const hub = /^#\/(feeds|shop|alerts)\//.exec(location.hash);
   if (hub) $$(`[data-nav="${hub[1]}"]`, side).forEach((a) => a.classList.add('active'));
 }
 
@@ -1219,8 +1220,59 @@ function showHub(hash) {
   const m = /^\/(home|feeds|shop)(?:\/(.*))?$/.exec(hash) || [];
   main.innerHTML = '<div class="hb-host"></div>';
   const host = $('.hb-host', main);
-  closeTasks = m[1] === 'home' ? mountHome(host, { tasksCard: homeTasks }) : m[1] === 'feeds' ? mountFeeds(host, m[2] || '') : mountShop(host, m[2] || '');
+  closeTasks = m[1] === 'home' ? mountHome(host, { tasksCard: homeTasks, alertsCard }) : m[1] === 'feeds' ? mountFeeds(host, m[2] || '') : mountShop(host, m[2] || '');
   markActive();
+}
+
+// ---------- Alerts (Howl, owner only; src/alerts.js proxies to the howl Worker) ----------
+const howlRequest = (method, path, body) => api(method, `/api/v1/alerts${path}`, body);
+function showAlerts(hash) {
+  closeCurrent();
+  if (!store.isOwner) { location.hash = '#/tasks'; return; }
+  const m = /^\/alerts(?:\/(send|apps|devices|settings))?/.exec(hash) || [];
+  main.innerHTML = `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs">${IN_APP ? '<a class="de-crumb" href="#/home">🏠 Home</a><span class="de-crumb-sep">/</span>' : ''}<span class="de-crumb">🔔 Alerts</span></nav></div><div class="hw-host"></div>`;
+  const view = mountAlerts($('.hw-host', main), {
+    request: howlRequest,
+    image: (att) => `/api/v1/alerts/i/${att}`,
+    sound: () => null,
+    tab: m[1] || 'alerts',
+    deviceName: IN_APP ? 'iPhone' : 'Dogear',
+    confirm: (text) => confirmDialog('Howl', text, { ok: 'OK' }),
+    prompt: (text, value) => promptDialog(text, { value }),
+    onTab: (t) => history.replaceState(null, '', t === 'alerts' ? '#/alerts' : `#/alerts/${t}`),
+    onUnread: (n) => setAlertBadge(n),
+  });
+  closeTasks = () => view.close();
+  markActive();
+}
+let badgeAt = 0;
+function refreshAlertBadge() {
+  if (!store.isOwner || Date.now() - badgeAt < 120000) return;
+  badgeAt = Date.now();
+  howlRequest('GET', '/pending').then((r) => setAlertBadge(r.unread || 0)).catch(() => {});
+}
+function setAlertBadge(n) {
+  $$('[data-nav="alerts"] .hw-badge', side).forEach((b) => { b.textContent = n > 99 ? '99+' : String(n); b.hidden = !n; });
+}
+
+// The Home tab's Alerts card: emergencies waiting for an answer, then the latest few.
+function alertsCard(host) {
+  host.innerHTML = '<p class="muted small">Loading…</p>';
+  howlRequest('GET', '/messages?limit=4').then((r) => {
+    const list = r.messages || [];
+    if (!list.length) { host.innerHTML = '<p class="muted small">No alerts yet.</p>'; return; }
+    host.innerHTML = `<ul class="hb-list hw-home">${list.map((x) => {
+      const pending = x.priority === 2 && !x.acked_at && !x.cancelled && x.expire_at > Date.now();
+      const text = x.html ? sanitizeHtml(x.message) : esc(x.message);
+      return `<li class="${pending ? 'hw-home-pending' : ''}${x.priority === 1 ? ' hw-home-high' : ''}"><a href="#/alerts"><span class="hw-home-t"><b>${esc(x.title || (x.app && x.app.name) || 'Howl')}</b> <small class="muted">${relTime(x.ts)}</small></span><span class="hw-home-m small">${text}</span></a>${pending ? `<button type="button" class="btn small primary" data-howl-ack="${x.id}">Acknowledge</button>` : ''}</li>`;
+    }).join('')}</ul>`;
+  }).catch((err) => { host.innerHTML = `<p class="muted small">${esc(err && err.code === 'not_set_up' ? 'Howl is not connected yet.' : 'Alerts can\'t be shown right now.')}</p>`; });
+  host.onclick = async (e) => {
+    const b = e.target.closest('[data-howl-ack]');
+    if (!b) return;
+    b.disabled = true;
+    try { await howlRequest('POST', `/messages/${b.dataset.howlAck}/ack`, { device: IN_APP ? 'iPhone' : 'Dogear' }); toast('Acknowledged'); alertsCard(host); } catch (err) { b.disabled = false; toast(err.message || 'Could not acknowledge'); }
+  };
 }
 function hubNav() {
   if (!store.isOwner) return '';
@@ -1228,6 +1280,7 @@ function hubNav() {
       <li><a href="#/home" data-nav="home">${ICONS.home}<span>Home</span></a></li>
       <li><a href="#/feeds" data-nav="feeds"><span class="hb-nav-ic">${HUB_ICONS.feeds}</span><span>Feeds</span></a></li>
       <li><a href="#/shop" data-nav="shop"><span class="hb-nav-ic">${HUB_ICONS.cart}</span><span>Shopping</span></a></li>
+      <li><a href="#/alerts" data-nav="alerts"><span class="hb-nav-ic">${HUB_ICONS.bell}</span><span>Alerts</span><span class="hw-badge" hidden></span></a></li>
     </ul></section>`;
 }
 let sideT = 0;
@@ -1241,12 +1294,14 @@ function route() {
   if (m) showPage(m[1]);
   else if (hash === '/tasks' || hash.startsWith('/tasks/')) showTasks(hash);
   else if (/^\/(home|feeds|shop)(\/|$)/.test(hash)) showHub(hash);
+  else if (/^\/alerts(\/|$)/.test(hash)) showAlerts(hash);
   else if (hash === '/trash') showTrash();
   else if (hash === '/settings') showSettings();
   else if (hash === '/new') { history.replaceState(null, '', '#/'); newPage(); return; }
   else if (hash === '/find') { history.replaceState(null, '', '#/'); showHome(); quickFind(); }
   else showHome();
   markActive();
+  refreshAlertBadge();
   if (window.matchMedia('(max-width: 800px)').matches) closeSide();
 }
 window.addEventListener('hashchange', route);
