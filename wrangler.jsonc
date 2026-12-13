@@ -49,7 +49,17 @@
   "services": [
     { "binding": "COLLAR", "service": "collar", "entrypoint": "CollarApp", "props": { "app": "dogear" } },
     { "binding": "PARK", "service": "park", "entrypoint": "ParkDogear" },
-    { "binding": "GUARD", "service": "kennel", "entrypoint": "KennelGuard" }
+    { "binding": "GUARD", "service": "kennel", "entrypoint": "KennelGuard" },
+    // Home, Feeds and Shopping tabs (src/hub.js), owner only.
+    // Home: Kennel's dashboard summary and "needs you" checks.
+    { "binding": "KENNEL", "service": "kennel", "entrypoint": "KennelHome" },
+    // Feeds: Paws' Google Reader API (/api/greader), signed in with secret PAWS_APP_PASSWORD.
+    { "binding": "PAWS", "service": "paws" },
+    // Shopping: Chow's lists (chow must have the ChowShop entrypoint deployed first).
+    { "binding": "CHOW", "service": "chow", "entrypoint": "ChowShop" }
   ],
+  // Home tab: the homepage's daily briefing (key home:briefing), read only. Same namespace as
+  // adrianlam.com's HOME binding.
+  "kv_namespaces": [{ "binding": "HOME", "id": "88d659e71aea40538cfe15266b68762b" }],
   "observability": { "enabled": true }
 }

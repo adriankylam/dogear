@@ -1,0 +1,286 @@
+// Dogear's Home, Feeds and Shopping tabs: the owner's dashboard, Paws feeds and Chow's
+// shopping lists, read over service bindings (nothing here goes over the internet except
+// the weather and feed pictures). Only the owner reaches these routes: they are not in
+// worker.js MEMBER_PATHS, so invited people get 403 owner_only.
+//
+//   Home      KENNEL (kennel KennelHome) summary + "needs you", HOME KV (the homepage's
+//             daily briefing, read only), weather for Fairfield VIC from Open-Meteo.
+//   Feeds     PAWS (service paws, its Google Reader API at /api/greader, the same one Reeder
+//             uses) signed in with secret PAWS_APP_PASSWORD (an app password made in Paws
+//             Settings). The sign-in token is kept in meta 'paws_token'.
+//   Shopping  CHOW (chow ChowShop).
+import { json, error } from './lib/http.js';
+
+const TZ = 'Australia/Melbourne';
+const HOME_PLACE = { place: 'Fairfield', region: 'Victoria', lat: -37.779, lon: 145.017 };
+const NEED_PARTS = ['sites', 'security', 'domains', 'repos', 'usage', 'backups', 'ci', 'tests'];
+const PAWS = 'https://paws.adrianlam.com/api/greader';
+const R = 'user/-/state/com.google/';
+const LONG_ID = 'tag:google.com,2005:reader/item/';
+
+async function readBody(req) { try { return await req.json(); } catch { return {}; } }
+const notSetUp = (what, how) => error(503, 'not_set_up', `${what} is not connected yet: ${how}`);
+async function timed(p, ms, label) {
+  let t;
+  try { return await Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(`${label} took too long`)), ms); })]); }
+  finally { clearTimeout(t); }
+}
+
+// ---------- Weather (Open-Meteo, BOM's ACCESS-G model with gaps filled from best match) ----------
+const WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Cloudy', 45: 'Fog', 48: 'Fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Snow showers', 95: 'Thunderstorm', 96: 'Thunderstorm, hail', 99: 'Thunderstorm, hail' };
+export const weatherText = (code, isDay = 1) => (code === 0 || code === 1) && !isDay ? (code ? 'Mostly clear night' : 'Clear night') : WMO[code] || null;
+const fill = (a, b) => (Array.isArray(a) ? a.map((x, i) => fill(x, Array.isArray(b) ? b[i] : undefined))
+  : a && typeof a === 'object' ? Object.fromEntries(Object.entries(a).map(([k, v]) => [k, fill(v, b && typeof b === 'object' ? b[k] : undefined)]))
+    : a == null && b != null ? b : a);
+
+export function shapeWeather(w) {
+  const c = w.current, d = w.daily, h = w.hourly || { time: [] };
+  const r = (v) => (v == null ? null : Math.round(v));
+  let i0 = h.time.findIndex((t) => t.slice(0, 13) >= String(c.time || '').slice(0, 13));
+  if (i0 < 0) i0 = 0;
+  return {
+    place: HOME_PLACE.place,
+    now: { temp: r(c.temperature_2m), feels: r(c.apparent_temperature), code: c.weather_code ?? null, text: weatherText(c.weather_code, c.is_day), day: !!c.is_day, wind: r(c.wind_speed_10m) },
+    today: { max: r(d.temperature_2m_max[0]), min: r(d.temperature_2m_min[0]), rain: r((d.precipitation_probability_max || [])[0]) },
+    hours: h.time.slice(i0 + 1, i0 + 13).map((t, k) => { const i = i0 + 1 + k; return { at: t.slice(11, 16), temp: r(h.temperature_2m[i]), rain: r((h.precipitation_probability || [])[i]), code: (h.weather_code || [])[i] ?? null, day: !!((h.is_day || [])[i] ?? 1) }; }),
+    days: (d.time || []).slice(0, 6).map((date, i) => ({ date, max: r(d.temperature_2m_max[i]), min: r(d.temperature_2m_min[i]), rain: r((d.precipitation_probability_max || [])[i]), code: (d.weather_code || [])[i] ?? null, text: weatherText((d.weather_code || [])[i]) })),
+    source: 'Bureau of Meteorology ACCESS-G model via Open-Meteo.com (CC BY 4.0)',
+  };
+}
+
+export async function weather(fetchFn = fetch) {
+  const url = (model) => `https://api.open-meteo.com/v1/forecast?latitude=${HOME_PLACE.lat}&longitude=${HOME_PLACE.lon}&timezone=${encodeURIComponent(TZ)}&forecast_days=6${model ? `&models=${model}` : ''}`
+    + '&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code,is_day'
+    + '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code';
+  const get = async (u) => { const res = await fetchFn(u, { cf: { cacheTtl: 600, cacheEverything: true } }); if (!res.ok) throw new Error(`weather ${res.status}`); const w = await res.json(); if (!w.current || !w.daily) throw new Error('bad weather'); return shapeWeather(w); };
+  const [bom, best] = await Promise.all([get(url('bom_access_global')).catch(() => null), get(url()).catch(() => null)]);
+  if (!bom && !best) throw new Error('No weather right now');
+  return bom ? (best ? fill(bom, best) : bom) : { ...best, source: 'Weather data by Open-Meteo.com (CC BY 4.0)' };
+}
+
+// ---------- Paws (Google Reader API) ----------
+export function paws(env, { fetchFn } = {}) {
+  const send = fetchFn || ((req) => env.PAWS.fetch(req));
+  async function login() {
+    const form = new URLSearchParams({ Email: 'dogear', Passwd: String(env.PAWS_APP_PASSWORD || '') });
+    const res = await send(new Request(`${PAWS}/accounts/ClientLogin?output=json`, { method: 'POST', body: form, headers: { 'content-type': 'application/x-www-form-urlencoded' } }));
+    if (res.status === 401) { const e = new Error('Paws did not accept the app password in PAWS_APP_PASSWORD'); e.code = 'paws_password'; e.status = 502; throw e; }
+    if (!res.ok) { const e = new Error(`Paws answered ${res.status}`); e.status = 502; throw e; }
+    const { Auth } = await res.json();
+    await env.DB.prepare(`INSERT INTO meta (key, value) VALUES ('paws_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(Auth).run();
+    return Auth;
+  }
+  // One token promise per request, so parallel calls share a single sign-in.
+  let tokenP = null;
+  const getToken = () => (tokenP ||= env.DB.prepare(`SELECT value FROM meta WHERE key = 'paws_token'`).first().then((row) => (row ? row.value : login())));
+  async function call(path, { form, query } = {}, retried = false) {
+    const token = await getToken();
+    const qs = query ? `?${query}` : '';
+    const init = { method: form ? 'POST' : 'GET', headers: { authorization: `GoogleLogin auth=${token}` } };
+    if (form) { init.body = form; init.headers['content-type'] = 'application/x-www-form-urlencoded'; }
+    const stale = tokenP;
+    const res = await send(new Request(`${PAWS}/reader/api/0${path}${qs}`, init));
+    if (res.status === 401 && !retried) { if (tokenP === stale) tokenP = login(); await tokenP; return call(path, { form, query }, true); }
+    if (res.status === 429) { const e = new Error('Paws is busy; try again in a minute'); e.status = 429; throw e; }
+    if (!res.ok) { const e = new Error(`Paws answered ${res.status}`); e.status = res.status === 404 ? 404 : 502; throw e; }
+    return (res.headers.get('content-type') || '').includes('json') ? res.json() : res.text();
+  }
+  return { call };
+}
+
+const shortId = (id) => String(id).startsWith(LONG_ID) ? String(parseInt(String(id).slice(LONG_ID.length), 16)) : String(id);
+const longId = (id) => LONG_ID + Number(id).toString(16).padStart(16, '0');
+const firstImage = (html) => { const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html || ''); return m && /^https?:/i.test(m[1]) ? m[1] : null; };
+const textOf = (html, n = 260) => String(html || '').replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/\s+/g, ' ').trim().slice(0, n);
+
+export function shapeItem(it, { full = true } = {}) {
+  const html = (it.content && it.content.content) || (it.summary && it.summary.content) || '';
+  const cats = it.categories || [];
+  const enc = (it.enclosure || [])[0];
+  return {
+    id: shortId(it.id), title: it.title || '(no title)', url: (it.alternate && it.alternate[0] && it.alternate[0].href) || (it.canonical && it.canonical[0] && it.canonical[0].href) || null,
+    feed: (it.origin && it.origin.streamId) || null, feedTitle: (it.origin && it.origin.title) || '', site: (it.origin && it.origin.htmlUrl) || null,
+    author: it.author || '', published: (it.published || 0) * 1000,
+    read: cats.includes(`${R}read`), starred: cats.includes(`${R}starred`),
+    image: (enc && /^image\//.test(enc.type) && enc.href) || firstImage(html), audio: enc && /^audio\//.test(enc.type) ? enc.href : null,
+    snippet: textOf(html), minutes: Math.max(1, Math.round(textOf(html, 1e6).split(' ').length / 230)),
+    ...(full ? { html } : {}),
+  };
+}
+
+// Stream ids the web page may ask for: all, starred, a folder or a feed.
+export function streamId(s) {
+  s = String(s || 'all');
+  if (s === 'all' || s === 'today') return `${R}reading-list`;
+  if (s === 'starred') return `${R}starred`;
+  if (/^feed\/\d+$/.test(s)) return s;
+  if (/^label\/.{1,60}$/.test(s)) return `user/-/${s}`;
+  return null;
+}
+
+function melbourneMidnightSec(now = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(now).map((x) => [x.type, x.value]));
+  const sinceMidnight = (+p.hour * 3600 + +p.minute * 60 + +p.second) * 1000;
+  return Math.floor((now - sinceMidnight) / 1000);
+}
+
+function pawsFail(err) {
+  console.error('paws', err && err.message);
+  return error(err.status || 502, err.code || 'paws_error', err.message || 'Paws could not be reached');
+}
+
+// ---------- Routes ----------
+export const hubRoutes = {
+  // ----- Home -----
+  'GET /api/v1/hub/home': async (req, env, ctx, p, url) => {
+    const fresh = url.searchParams.get('fresh') === '1';
+    const [summary, brief, wx] = await Promise.all([
+      env.KENNEL ? timed(env.KENNEL.summary({ fresh }), 9000, 'Kennel').catch((e) => ({ error: e.message })) : { error: 'Kennel is not connected (KENNEL binding)' },
+      env.HOME ? env.HOME.get('home:briefing', 'json').catch(() => null) : null,
+      weather().catch((e) => ({ error: e.message })),
+    ]);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+    const briefing = brief && brief.date === today ? { text: brief.text, at: brief.at } : null;
+    return json({ updated: new Date().toISOString(), briefing, weather: wx, summary: summary || {} });
+  },
+  // One part of Kennel's checks at a time, so a slow part doesn't hold the page.
+  'GET /api/v1/hub/needs/:part': async (req, env, ctx, { part }, url) => {
+    if (!NEED_PARTS.includes(part)) return error(404, 'not_found', 'No such part');
+    if (!env.KENNEL) return notSetUp('Kennel', 'add the KENNEL service binding');
+    try { return json(await timed(env.KENNEL.todayNeeds(part, { fresh: url.searchParams.get('fresh') === '1' }), 20000, 'Kennel')); }
+    catch (e) { return error(502, 'kennel', e.message); }
+  },
+  'GET /api/v1/hub/parts': async () => json({ parts: NEED_PARTS }),
+
+  // ----- Feeds -----
+  'GET /api/v1/feeds/subs': async (req, env) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'make an app password in Paws Settings and save it as the PAWS_APP_PASSWORD secret');
+    try {
+      const api = paws(env);
+      const [subs, tags, counts] = await Promise.all([api.call('/subscription/list', { query: 'output=json' }), api.call('/tag/list', { query: 'output=json' }), api.call('/unread-count', { query: 'output=json' })]);
+      const n = new Map((counts.unreadcounts || []).map((c) => [c.id, c.count]));
+      const folders = (tags.tags || []).filter((t) => /\/label\//.test(t.id)).map((t) => { const name = t.id.replace(/^user\/[^/]+\/label\//, ''); return { id: `label/${name}`, name, unread: n.get(t.id) || 0 }; });
+      const feeds = (subs.subscriptions || []).map((s) => ({ id: s.id, title: s.title, url: s.url, site: s.htmlUrl, folder: s.categories && s.categories[0] ? s.categories[0].label : null, unread: n.get(s.id) || 0 }));
+      return json({ unread: n.get(`${R}reading-list`) || 0, folders, feeds });
+    } catch (e) { return pawsFail(e); }
+  },
+  // ?s=all|today|starred|label/<name>|feed/<id> &unread=1 &c=<continuation> &oldest=1
+  'GET /api/v1/feeds/items': async (req, env, ctx, p, url) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    const q = url.searchParams;
+    const s = streamId(q.get('s'));
+    if (!s) return error(400, 'bad_request', 'Unknown stream');
+    const qs = new URLSearchParams({ output: 'json', n: String(Math.min(Math.max(+q.get('n') || 40, 1), 100)) });
+    if (q.get('unread') === '1') qs.append('xt', `${R}read`);
+    if (q.get('s') === 'today') qs.set('ot', String(melbourneMidnightSec()));
+    if (q.get('oldest') === '1') qs.set('r', 'o');
+    if (/^o\d+$/.test(q.get('c') || '')) qs.set('c', q.get('c'));
+    try {
+      const r = await paws(env).call(`/stream/contents/${encodeURIComponent(s)}`, { query: qs.toString() });
+      return json({ items: (r.items || []).map((it) => shapeItem(it)), more: r.continuation || null });
+    } catch (e) { return pawsFail(e); }
+  },
+  // { ids: [...], read?: bool, starred?: bool }
+  'POST /api/v1/feeds/mark': async (req, env) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    const b = await readBody(req);
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+    if (!ids.length) return error(400, 'bad_request', 'Send ids');
+    const ops = [];
+    if (typeof b.read === 'boolean') ops.push([b.read ? 'a' : 'r', `${R}read`]);
+    if (typeof b.starred === 'boolean') ops.push([b.starred ? 'a' : 'r', `${R}starred`]);
+    if (!ops.length) return error(400, 'bad_request', 'Send read or starred');
+    try {
+      const api = paws(env);
+      for (const [k, tag] of ops) {
+        const form = new URLSearchParams();
+        for (const id of ids) form.append('i', longId(id));
+        form.append(k, tag);
+        await api.call('/edit-tag', { form });
+      }
+      return json({ ok: true, ids: ids.map(String) });
+    } catch (e) { return pawsFail(e); }
+  },
+  // { s, before: ms } marks everything in a stream up to that time as read
+  'POST /api/v1/feeds/mark-all': async (req, env) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    const b = await readBody(req);
+    const s = streamId(b.s);
+    if (!s) return error(400, 'bad_request', 'Unknown stream');
+    const before = Number.isFinite(+b.before) && +b.before > 0 ? +b.before : Date.now();
+    try { await paws(env).call('/mark-all-as-read', { form: new URLSearchParams({ s, ts: String(before * 1000) }) }); return json({ ok: true }); }
+    catch (e) { return pawsFail(e); }
+  },
+  // { url, folder? } subscribes; Paws finds the feed on a web page
+  'POST /api/v1/feeds/subscribe': async (req, env) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    const b = await readBody(req);
+    const u = String(b.url || '').trim();
+    if (!/^https?:\/\/\S+$/i.test(u)) return error(400, 'bad_request', 'Give the address of a site or feed');
+    const form = new URLSearchParams({ ac: 'subscribe', s: `feed/${u}` });
+    if (b.folder) form.set('a', `user/-/label/${String(b.folder).slice(0, 60)}`);
+    try { const r = await paws(env).call('/subscription/edit', { form }); return json({ ok: true, result: typeof r === 'string' ? r.trim() : r }, { status: 201 }); }
+    catch (e) { return pawsFail(e); }
+  },
+  // { id: 'feed/12', title?, folder? ('' = none), unsubscribe? }
+  'POST /api/v1/feeds/edit': async (req, env) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    const b = await readBody(req);
+    if (!/^feed\/\d+$/.test(String(b.id || ''))) return error(400, 'bad_request', 'Unknown feed');
+    const form = new URLSearchParams({ ac: b.unsubscribe ? 'unsubscribe' : 'edit', s: b.id });
+    if (!b.unsubscribe) {
+      if (b.title) form.set('t', String(b.title).slice(0, 300));
+      if (typeof b.folder === 'string') { if (b.folder) form.set('a', `user/-/label/${b.folder.slice(0, 60)}`); else form.set('r', 'user/-/label/x'); }
+    }
+    try { await paws(env).call('/subscription/edit', { form }); return json({ ok: true }); }
+    catch (e) { return pawsFail(e); }
+  },
+  // { from, to } renames a folder; { name, remove: true } removes it (its feeds stay, unfiled)
+  'POST /api/v1/feeds/folder': async (req, env) => {
+    if (!env.PAWS || !env.PAWS_APP_PASSWORD) return notSetUp('Paws', 'add the PAWS_APP_PASSWORD secret');
+    const b = await readBody(req);
+    try {
+      if (b.remove && b.name) await paws(env).call('/disable-tag', { form: new URLSearchParams({ s: `user/-/label/${String(b.name).slice(0, 60)}` }) });
+      else if (b.from && b.to) await paws(env).call('/rename-tag', { form: new URLSearchParams({ s: `user/-/label/${String(b.from).slice(0, 60)}`, dest: `user/-/label/${String(b.to).slice(0, 60)}` }) });
+      else return error(400, 'bad_request', 'Send from and to, or name and remove');
+      return json({ ok: true });
+    } catch (e) { return pawsFail(e); }
+  },
+  // Pictures in articles, fetched here so the page's CSP can stay img-src 'self'
+  // and feed sites don't see where they are read.
+  'GET /api/v1/feeds/img': async (req, env, ctx, p, url) => {
+    const u = url.searchParams.get('u') || '';
+    if (!/^https?:\/\/[^\s/]+\/\S*$/i.test(u) || u.length > 2000) return error(400, 'bad_request', 'Bad picture address');
+    const host = new URL(u).hostname;
+    if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|\[|.*\.internal$|.*\.local$)/i.test(host)) return error(400, 'bad_request', 'Bad picture address');
+    let res;
+    try { res = await fetch(u, { headers: { accept: 'image/*' }, redirect: 'follow', cf: { cacheTtl: 86400, cacheEverything: true } }); }
+    catch { return error(502, 'unreachable', 'Picture could not be fetched'); }
+    const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+    if (!res.ok || !/^image\/(png|jpe?g|gif|webp|avif|svg\+xml)$/i.test(type)) return error(404, 'not_found', 'Not a picture');
+    const len = +res.headers.get('content-length') || 0;
+    if (len > 8 * 1024 * 1024) return error(413, 'too_large', 'Picture too large');
+    return new Response(res.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
+  },
+
+  // ----- Shopping (Chow) -----
+  'GET /api/v1/shop/lists': async (req, env) => chow(env, (c) => c.lists()),
+  'GET /api/v1/shop/lists/:id': async (req, env, ctx, { id }) => chow(env, (c) => c.list(id)),
+  'GET /api/v1/shop/lists/:id/rev': async (req, env, ctx, { id }) => chow(env, (c) => c.rev(id)),
+  'POST /api/v1/shop/lists/:id/items': async (req, env, ctx, { id }) => { const b = await readBody(req); return chow(env, (c) => c.add(id, String(b.text || '')), 201); },
+  'PUT /api/v1/shop/items/:id': async (req, env, ctx, { id }) => { const b = await readBody(req); return chow(env, (c) => c.tick(id, !!b.checked)); },
+  'DELETE /api/v1/shop/items/:id': async (req, env, ctx, { id }) => chow(env, (c) => c.remove(id)),
+};
+
+async function chow(env, fn, status = 200) {
+  if (!env.CHOW) return notSetUp('Chow', 'add the CHOW service binding');
+  let r;
+  try { r = await timed(fn(env.CHOW), 9000, 'Chow'); }
+  catch (e) { console.error('chow rpc', e && e.message); return error(502, 'chow_unreachable', 'Chow could not be reached'); }
+  if (!r || !r.ok) {
+    const st = r && Number.isInteger(r.status) && r.status >= 400 && r.status < 600 ? r.status : 502;
+    return error(st, (r && r.code) || 'chow_error', (r && r.error) || 'Chow could not do that');
+  }
+  const { ok, ...rest } = r;
+  return json(rest, { status });
+}

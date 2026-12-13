@@ -6,6 +6,7 @@ import { listRoutes } from './lists.js';
 import { taskRoutes } from './tasks.js';
 import { pushRoutes } from './push.js';
 import { parkRoutes } from './park.js';
+import { hubRoutes } from './hub.js';
 import { keyRoutes } from './keys.js';
 import { quickRoutes } from './taskapi.js';
 import { vikunjaRoutes } from './vikunja.js';
@@ -191,6 +192,7 @@ export async function housekeeping(env, t = now()) {
 export function makeApi() {
   return router({
     ...parkRoutes({ createPages, randomKey, limits: LIMITS }),
+    ...hubRoutes,
     ...spaceRoutes,
     ...deviceRoutes,
     ...taskRoutes,
