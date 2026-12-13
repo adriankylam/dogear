@@ -55,7 +55,9 @@ export async function weather(fetchFn = fetch) {
   const get = async (u) => { const res = await fetchFn(u, { cf: { cacheTtl: 600, cacheEverything: true } }); if (!res.ok) throw new Error(`weather ${res.status}`); const w = await res.json(); if (!w.current || !w.daily) throw new Error('bad weather'); return shapeWeather(w); };
   const [bom, best] = await Promise.all([get(url('bom_access_global')).catch(() => null), get(url()).catch(() => null)]);
   if (!bom && !best) throw new Error('No weather right now');
-  return bom ? (best ? fill(bom, best) : bom) : { ...best, source: 'Weather data by Open-Meteo.com (CC BY 4.0)' };
+  // The current reading comes from best match (station-blended); BOM's coarse model can lag
+  // badly (Adrian, 13 Dec: the header must show the temperature now).
+  return bom ? (best ? { ...fill(bom, best), now: best.now } : bom) : { ...best, source: 'Weather data by Open-Meteo.com (CC BY 4.0)' };
 }
 
 // ---------- Paws (Google Reader API) ----------
