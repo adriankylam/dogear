@@ -1,0 +1,85 @@
+name: App Store screenshots
+
+# Makes the App Store screenshots on a 6.9-inch iPhone simulator (1320 x 2868), by hand from
+# the Actions tab. The app is linked to a local Dogear with sample content (.github/demo.mjs),
+# as an invited person sees it, so no real data is in them. Download them from the run's
+# "dogear-screenshots" artifact. The repo is public, so the macOS minutes are free.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - name: Pick the newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Bundle the web app
+        run: ios/scripts/bundle-web.sh
+      - name: Make the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Start the sample Dogear
+        run: |
+          nohup node --import ./tests/cf-shim.mjs .github/demo.mjs > /tmp/demo.log 2>&1 &
+          for i in $(seq 1 30); do grep -q '^dogear://pair' /tmp/demo.log && break; sleep 1; done
+          cat /tmp/demo.log
+          echo "PAIR=$(grep '^dogear://pair' /tmp/demo.log)" >> "$GITHUB_ENV"
+      - name: Boot a 6.9-inch iPhone
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].endswith('Pro Max')))")
+          echo "SIM=$SIM" >> "$GITHUB_ENV"
+          xcrun simctl boot "$SIM" || true
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl list devices | grep "$SIM"
+      - name: Build the app for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project Dogear.xcodeproj -scheme Dogear -destination "id=$SIM" \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tail -20
+          APP=build/Build/Products/Debug-iphonesimulator/Dogear.app
+          # Apple refuses App Store builds without the privacy manifest.
+          test -f "$APP/PrivacyInfo.xcprivacy" || { echo "::error::PrivacyInfo.xcprivacy is not in the app"; exit 1; }
+          xcrun simctl install "$SIM" "$APP"
+      - name: Take the screenshots
+        run: |
+          mkdir -p shots
+          xcrun simctl status_bar "$SIM" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          shot() { # name, appearance, then launch arguments
+            local name=$1 look=$2; shift 2
+            xcrun simctl ui "$SIM" appearance "$look"
+            xcrun simctl terminate "$SIM" com.adrianlam.dogear 2>/dev/null || true
+            xcrun simctl launch "$SIM" com.adrianlam.dogear -dogearPair "$PAIR" "$@"
+            sleep 15
+            xcrun simctl io "$SIM" screenshot "shots/$name.png"
+          }
+          # Warm up once: the first launch loads WebKit and the sample content.
+          shot 00-warmup light -startScreen today
+          shot 01-my-tasks light -startScreen today
+          shot 02-page light -dogearOpen pg00000001
+          shot 03-notes light -startScreen pages
+          shot 04-inbox light -startScreen inbox
+          shot 05-my-tasks-dark dark -startScreen today
+          shot 06-page-dark dark -dogearOpen pg00000001
+          rm shots/00-warmup.png
+          sips -g pixelWidth -g pixelHeight shots/*.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dogear-screenshots
+          path: shots
+          retention-days: 30

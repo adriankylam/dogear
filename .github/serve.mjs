@@ -22,7 +22,8 @@ const assets = { fetch: async (req) => {
   const path = decodeURIComponent(new URL(req.url).pathname);
   if (path.includes('..')) return new Response('bad path', { status: 400 });
   try {
-    const file = path.endsWith('/') ? `${path}index.html` : path;
+    // Like Cloudflare's assets: /about/privacy serves about/privacy.html.
+    const file = path.endsWith('/') ? `${path}index.html` : extname(path) ? path : `${path}.html`;
     const body = await readFile(join(ROOT, file));
     return new Response(body, { headers: { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store', ...(file.endsWith('.html') ? { 'content-security-policy': CSP } : {}) } });
   } catch { return new Response('not found', { status: 404 }); }

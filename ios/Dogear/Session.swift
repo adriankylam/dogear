@@ -14,6 +14,20 @@ final class Session: ObservableObject {
         // Older versions kept the link where only the app could read it; the widget and the
         // share sheet need it too.
         Keychain.shareIfNeeded()
+        // App Store screenshots (.github/workflows/screenshots.yml) start the app with
+        // -dogearPair <link code> and -dogearOpen <route or page id>, so no taps are needed.
+        // Only launch arguments (simctl or Xcode) set these; nothing is stored for them.
+        if let code = Session.argument("-dogearPair"), let parsed = PairLink.parse(code) {
+            Keychain.save(parsed)
+            link = parsed
+        }
+        openRoute = Session.argument("-dogearOpen")
+    }
+
+    private static func argument(_ name: String) -> String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+        return args[i + 1]
     }
 
     @discardableResult

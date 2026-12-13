@@ -62,9 +62,9 @@ Done: repo, D1 `dogear` (id in `wrangler.jsonc`), R2 bucket `dogear-files`.
 3. **Access**: Zero Trust › Access › Applications › Add › Self-hosted, domain
    `dogear.adrianlam.com`, the same Allow policy as Kennel and Paws. Then add a second
    application on the same domain with a **Bypass** policy (Everyone) for these paths:
-   `share/*`, `list/*`, `api/public/*`, `api/app/*`, `api/ext/*`, `icons/*`. (The Worker checks
+   `share/*`, `list/*`, `api/public/*`, `api/app/*`, `api/ext/*`, `icons/*`, `about/*`. (The Worker checks
    the device key on `api/app/*` and the API key on `api/ext/*` itself; public links only reach
-   the one shared page.)
+   the one shared page; `about/*` is the App Store privacy policy and support page.)
 4. **Secrets** (the `dogear` Worker › Settings › Variables and Secrets, as Secret):
    `ACCESS_TEAM` (your team name, the part before `.cloudflareaccess.com`), `ACCESS_AUD` (the
    Application Audience tag of the main Access app), `ALLOWED_EMAIL` (your email).

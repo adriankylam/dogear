@@ -173,3 +173,28 @@ test('an invited person links a phone with a Collar device token and sees only t
   r = await phone('GET', '/api/app/v1/tree');
   assert.equal(r.status, 401);
 });
+
+test('the Dogear owner makes an iPhone link code for someone in a space (e.g. an App Review demo)', async () => {
+  const { env, owner, as } = setup();
+  const { handle } = await import('../src/worker.js');
+  await owner('POST', '/api/v1/spaces', { id: 'sp-demo0001', name: 'Demo' });
+  await owner('POST', '/api/v1/pages', { id: 'demopage01', title: 'Welcome', space_id: 'sp-demo0001' });
+  await owner('POST', '/api/v1/spaces/sp-demo0001/members', { email: 'review@example.com', name: 'App Review', role: 'editor' });
+  const { userId } = (await owner('GET', '/api/v1/spaces/sp-demo0001/members')).data.members[0];
+  let r = await owner('POST', `/api/v1/spaces/sp-demo0001/members/${userId}/device`, {});
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.match(r.data.pair, /^dogear:\/\/pair\?server=.+&token=cl1_/);
+  assert.equal(r.data.device.name, "App Review's iPhone");
+  const token = new URL(r.data.pair.replace('dogear://', 'https://x/')).searchParams.get('token');
+  const res = await handle(new Request('https://dogear.test/api/app/v1/tree', { headers: { authorization: `Bearer ${token}` } }), { ...env, DEV_EMAIL: undefined }, {});
+  const tree = await res.json();
+  assert.equal(res.status, 200);
+  assert.deepEqual(tree.pages.map((p) => p.id), ['demopage01']);
+
+  // Someone not in the space: no code. A member who owns the space can't make codes for others.
+  r = await owner('POST', '/api/v1/spaces/sp-demo0001/members/u_nobody/device', {});
+  assert.equal(r.status, 404);
+  await owner('POST', '/api/v1/spaces/sp-demo0001/members', { email: 'pat@example.com', role: 'owner' });
+  r = await as('pat@example.com')('POST', `/api/v1/spaces/sp-demo0001/members/${userId}/device`, {});
+  assert.equal(r.status, 403);
+});

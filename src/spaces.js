@@ -156,6 +156,27 @@ export const spaceRoutes = {
     return json({ ok: true });
   },
 
+  // The owner of this Dogear makes a phone link code for someone in a shared space, so that
+  // person (or a demo account, e.g. for App Review) can link the iPhone app without signing in
+  // on the web first. Only the Dogear owner may: a link code acts as that person.
+  'POST /api/v1/spaces/:id/members/:userId/device': async (req, env, ctx, { id, userId }) => {
+    const a = await access(env, ctx);
+    const fail = manageCheck(env, a, id);
+    if (fail) return fail;
+    if (!a.user.owner) return error(403, 'owner_only', 'Only the owner of this Dogear can make link codes for other people');
+    const r = await env.COLLAR.listMembers(id);
+    if (!r || !r.ok) return collarError(r);
+    const m = (r.members || []).find((x) => x.userId === userId);
+    if (!m) return error(404, 'not_found', 'That person is not in this space');
+    const b = await body(req);
+    const name = String((b && b.name) || `${m.name || m.email}'s iPhone`).replace(/\s+/g, ' ').trim().slice(0, 60) || 'iPhone';
+    const t = await env.COLLAR.issueDeviceToken({ userId, label: name });
+    if (!t || !t.ok) return collarError(t);
+    const server = new URL(req.url).origin;
+    const pair = `dogear://pair?server=${encodeURIComponent(server)}&token=${t.device.token}&name=${encodeURIComponent(name)}`;
+    return json({ device: { id: t.device.id, name }, pair }, { status: 201 });
+  },
+
   // { space_id, pos? } -> the page and everything inside it (database rows, sub-pages, files)
   // move to the top level of that space. Needs editor rights in both spaces.
   'POST /api/v1/pages/:id/move': async (req, env, ctx, { id }) => {

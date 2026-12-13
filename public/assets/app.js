@@ -194,12 +194,14 @@ async function peopleDialog(sp) {
     const ownerLine = `<li><span><b>Owner of this Dogear</b></span><span class="muted">Owner</span></li>`;
     list.innerHTML = `<ul class="de-people-ul">${ownerLine}${data.members.map((m) => `<li data-user="${esc(m.userId)}">
       <span><b>${esc(m.name || m.email)}</b>${m.name ? ` <span class="muted">${esc(m.email)}</span>` : ''}${m.userId === data.you ? ' <span class="muted">(you)</span>' : ''}${m.status === 'paused' ? ' <span class="muted">(paused)</span>' : ''}</span>
-      ${data.canManage ? `${roleSelect('r', m.role)}<button type="button" class="icon-btn" data-remove aria-label="Remove ${esc(m.email)}">${ICONS.trash}</button>` : `<span class="muted">${esc(ROLE_INFO[m.role] || m.role)}</span>`}
+      ${data.canManage ? `${roleSelect('r', m.role)}${store.isOwner ? `<button type="button" class="icon-btn" data-link title="iPhone link code" aria-label="iPhone link code for ${esc(m.email)}">📱</button>` : ''}<button type="button" class="icon-btn" data-remove aria-label="Remove ${esc(m.email)}">${ICONS.trash}</button>` : `<span class="muted">${esc(ROLE_INFO[m.role] || m.role)}</span>`}
     </li>`).join('')}</ul>${data.members.length ? '' : '<p class="muted">Nobody else is in this space yet.</p>'}`;
     for (const li of list.querySelectorAll('li[data-user]')) {
       const uid = li.dataset.user;
       const sel = li.querySelector('select');
       if (sel) sel.onchange = () => store.setMemberRole(sp.id, uid, sel.value).then(() => toast('Role changed'), (err) => { toast(`Not changed: ${err.message}`); render(); });
+      const ln = li.querySelector('[data-link]');
+      if (ln) ln.onclick = () => store.memberLinkCode(sp.id, uid).then((r) => showLinkCode(d, r.pair), (err) => toast(`No code: ${err.message}`));
       const rm = li.querySelector('[data-remove]');
       if (rm) rm.onclick = async () => {
         if (!(await confirmDialog('Remove from this space?', 'They lose access to this space at once (within a minute on open pages). Their private pages are not touched.', { ok: 'Remove', danger: true }))) return;
@@ -220,6 +222,19 @@ async function peopleDialog(sp) {
     } catch (err) { toast(`Not invited: ${err.message}`); }
   };
   render();
+}
+
+// A link code made by the owner for someone in the space: they paste it on the iPhone app's
+// link screen. It works like their own phone, and they (or the owner) can remove it later.
+function showLinkCode(d, pair) {
+  const box = $('.de-invite-note', d);
+  box.innerHTML = `<p class="small"><b>iPhone link code.</b> In the Dogear iPhone app, paste this under "Or paste the code" on the link screen. Anyone with it can act as this person, so share it privately.</p>
+    <textarea readonly rows="3"></textarea>
+    <p><button type="button" class="btn" data-copy-link>Copy code</button></p>`;
+  const ta = $('textarea', box);
+  ta.value = pair;
+  box.hidden = false;
+  $('[data-copy-link]', box).onclick = () => navigator.clipboard.writeText(pair).then(() => toast('Copied'), () => { ta.select(); toast('Select and copy the code'); });
 }
 
 // Dogear can't send email yet (Cloudflare only mails verified addresses for free), so the

@@ -50,6 +50,11 @@ jobs:
           set -o pipefail
           xcodebuild test -project Dogear.xcodeproj -scheme Dogear -destination "id=$SIM" \
             CODE_SIGNING_ALLOWED=NO -resultBundlePath build/tests.xcresult | tail -80
+      - name: Check the privacy manifest is in the app
+        run: |
+          # Apple refuses App Store builds without it (UserDefaults is a "required reason" API).
+          find ~/Library/Developer/Xcode/DerivedData -path '*Debug-iphonesimulator/Dogear.app/PrivacyInfo.xcprivacy' | grep . \
+            || { echo "::error::PrivacyInfo.xcprivacy is not in the app"; exit 1; }
       - name: Keep the test results
         if: failure()
         uses: actions/upload-artifact@v7

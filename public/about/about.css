@@ -1,0 +1,8 @@
+/* Privacy and support pages: public (Access is bypassed for /about/*), no scripts, no data. */
+.ab-main { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; line-height: 1.6; }
+.ab-main h1 { display: flex; align-items: center; gap: .6rem; font-size: 1.8rem; margin: 0 0 .25rem; }
+.ab-main h1 img { width: 2.4rem; height: 2.4rem; border-radius: 22%; }
+.ab-main h2 { font-size: 1.15rem; margin: 2rem 0 .4rem; }
+.ab-main .ab-sub { color: var(--mini-muted, #666); margin: 0 0 1.5rem; }
+.ab-main li { margin: .25rem 0; }
+.ab-main footer { margin-top: 3rem; font-size: .9rem; color: var(--mini-muted, #666); }

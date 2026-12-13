@@ -7,7 +7,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.10"
     DEVELOPMENT_TEAM: ""   # set from the DEVELOPMENT_TEAM secret when signing for TestFlight
@@ -45,6 +45,10 @@ targets:
       path: Dogear/Info.plist
       properties:
         BGTaskSchedulerPermittedIdentifiers: [com.adrianlam.dogear.reminders]
+        # Plain http only to this Mac's own test server (screenshots, local tries); real
+        # servers must be https (Link.swift refuses anything else).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         UIBackgroundModes: [fetch]
         UIApplicationShortcutItems:
           - UIApplicationShortcutItemType: com.adrianlam.dogear.note

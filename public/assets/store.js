@@ -377,6 +377,7 @@ class Store extends EventTarget {
   members(id) { return api('GET', `/api/v1/spaces/${id}/members`); }
   invite(id, fields) { return api('POST', `/api/v1/spaces/${id}/members`, fields); }
   setMemberRole(id, userId, role) { return api('PATCH', `/api/v1/spaces/${id}/members/${userId}`, { role }); }
+  memberLinkCode(id, userId) { return api('POST', `/api/v1/spaces/${id}/members/${userId}/device`, {}); }
   removeMember(id, userId) { return api('DELETE', `/api/v1/spaces/${id}/members/${userId}`); }
   // Leaving a space: it and its pages drop out of this person's copy.
   async leaveSpace(id) {
