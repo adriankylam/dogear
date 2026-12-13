@@ -367,7 +367,10 @@ export async function setRead(item, read) {
   try { await api('POST', '/api/v1/feeds/mark', { ids: [item.id], read }); } catch (err) { item.read = !read; adjustCounts(item, read ? 1 : -1); document.dispatchEvent(new CustomEvent('dogear:feeds')); fail(err); }
 }
 async function setStar(item, starred) {
-  item.starred = starred; document.dispatchEvent(new CustomEvent('dogear:feeds'));
+  item.starred = starred;
+  // Starred lists loaded earlier are out of date now: load them again next time they show.
+  for (const k of [...feedsState.lists.keys()]) if (k.startsWith('starred|') || k.includes('|s|')) feedsState.lists.delete(k);
+  document.dispatchEvent(new CustomEvent('dogear:feeds'));
   try { await api('POST', '/api/v1/feeds/mark', { ids: [item.id], starred }); } catch (err) { item.starred = !starred; document.dispatchEvent(new CustomEvent('dogear:feeds')); fail(err); }
 }
 async function markMany(items, read) {
@@ -525,8 +528,8 @@ export function mountFeeds(el, rest = '') {
     bindSwipes();
   }
   function setShow(v) {
-    // Leaving this filter: next time it's shown it starts fresh (read articles gone from Unread).
-    if (stream) feedsState.lists.delete(key());
+    // Switching filters always shows fresh lists (read articles gone from Unread, new stars in Starred).
+    feedsState.lists.clear();
     setPref('starredOnly', v === 'starred');
     if (v !== 'starred') setPref('unreadOnly', v === 'unread');
     if (!stream) { drawSources(); return; }
