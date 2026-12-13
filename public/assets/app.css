@@ -1002,7 +1002,7 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 }
 
 /* Phone confirm (Reeder style, compact). */
-.fd-confirm { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, .35); }
+.fd-confirm { position: fixed; inset: 0; z-index: 60; display: grid; justify-items: center; align-items: end; padding: 24px 24px calc(22px + env(safe-area-inset-bottom)); background: rgba(0, 0, 0, .35); }
 .fd-confirm-card { width: min(320px, 100%); display: grid; gap: 8px; padding: 16px 14px 14px; border-radius: 18px; background: var(--mini-surface, var(--mini-bg)); box-shadow: 0 10px 40px rgba(0, 0, 0, .3); text-align: center; }
 .fd-confirm-card h2 { margin: 0; font-size: 17px; font-weight: 700; }
 .fd-confirm-card p { margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; color: var(--mini-muted); line-height: 1.35; }
