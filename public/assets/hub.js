@@ -379,6 +379,24 @@ async function markMany(items, read) {
   catch (err) { fail(err); }
 }
 
+// Phone confirm, Reeder style: a compact dark card with a red pill to go ahead and a grey
+// pill to cancel. Tapping outside or Esc cancels.
+function sheetConfirm(title, text, ok) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'fd-confirm';
+    wrap.innerHTML = `<div class="fd-confirm-card" role="alertdialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2><p>${esc(text)}</p><button type="button" class="fd-confirm-ok">${esc(ok)}</button><button type="button" class="fd-confirm-cancel">Cancel</button></div>`;
+    const done = (v) => { wrap.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) done(false); });
+    wrap.querySelector('.fd-confirm-ok').addEventListener('click', () => done(true));
+    wrap.querySelector('.fd-confirm-cancel').addEventListener('click', () => done(false));
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(wrap);
+    wrap.querySelector('.fd-confirm-ok').focus();
+  });
+}
+
 export function mountFeeds(el, rest = '') {
   // rest: '' (the main feed: unread) | 'sources' (feeds and folders, phone) | 's/<stream>' | 's/<stream>/a/<id>'
   // On a phone the Feeds tab opens on the main feed. Swiping in from the left edge goes back:
@@ -665,7 +683,7 @@ export function mountFeeds(el, rest = '') {
   const step = (d) => { const { prev, next, list } = neighbours(); const t = d > 0 ? (articleId ? next : list[0]) : prev; if (t) go(stream, t.id); };
   async function markAll() {
     const L = items();
-    if (!(await confirmDialog(`Mark all of “${STREAM_NAME(stream)}” as read?`, 'Everything up to now in this list is marked read.', { ok: 'Mark all read' }))) return;
+    if (!(await (PHONE() ? sheetConfirm('Please confirm', 'Mark all items as read?', 'Mark all read') : confirmDialog(`Mark all of “${STREAM_NAME(stream)}” as read?`, 'Everything up to now in this list is marked read.', { ok: 'Mark all read' })))) return;
     const s = stream === 'today' ? 'all' : stream;
     if (stream === 'today' && L) { await markMany(L.items, true); }
     else {
