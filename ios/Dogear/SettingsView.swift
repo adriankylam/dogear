@@ -40,6 +40,7 @@ struct SettingsView: View {
                         ForEach(StartScreen.allCases) { Text($0.label).tag($0.rawValue) }
                     }
                     NavigationLink("Tab order") { TabOrderView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }
+                    NavigationLink("App icon badge") { BadgeSettingsView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }
                 } header: { Text("General") }
 
                 Section {
@@ -204,5 +205,42 @@ struct TabOrderView: View {
         .navigationTitle("Tab order")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { tabs = TabLayout.order(saved, owner: owner) }
+    }
+}
+
+
+/// Which counts add up to the number on the app icon.
+struct BadgeSettingsView: View {
+    let owner: Bool
+    @EnvironmentObject private var session: Session
+    @State private var parts = Badge.parts()
+    @State private var now: Int?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(BadgePart.allCases.filter { owner || !$0.ownerOnly }) { part in
+                    Toggle(part.label, isOn: Binding(
+                        get: { parts.contains(part) },
+                        set: { on in
+                            if on { parts.insert(part) } else { parts.remove(part) }
+                            Badge.setParts(parts)
+                            Task { await update() }
+                        }))
+                }
+            } footer: {
+                Text(now.map { "The icon shows \($0) now. It updates when you open or leave Dogear, and in the background." }
+                     ?? "The icon updates when you open or leave Dogear, and in the background. Turn everything off for no number.")
+            }
+        }
+        .navigationTitle("App icon badge")
+        .task { await update() }
+    }
+
+    private func update() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.badge])
+        guard let link = session.link else { return }
+        now = await Badge.total(link: link, parts: parts)
+        try? await UNUserNotificationCenter.current().setBadgeCount(now ?? 0)
     }
 }

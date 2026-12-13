@@ -9,6 +9,7 @@ import { parkRoutes } from './park.js';
 import { hubRoutes } from './hub.js';
 import { keyRoutes } from './keys.js';
 import { quickRoutes } from './taskapi.js';
+import { badgeRoutes } from './badge.js';
 import { vikunjaRoutes } from './vikunja.js';
 import { guardPaused, retryAfter } from './lib/guard.js';
 import { access, inSpaces } from './roles.js';
@@ -197,6 +198,7 @@ export function makeApi() {
     ...deviceRoutes,
     ...taskRoutes,
     ...quickRoutes,
+    ...badgeRoutes,
     ...keyRoutes,
     ...vikunjaRoutes,
     ...pushRoutes,
