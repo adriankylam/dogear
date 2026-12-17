@@ -426,7 +426,7 @@ export function mountDatabase(el, dbId, { inline = false } = {}) {
           <span class="db-new"><button type="button" class="btn small primary" data-act="new">New</button><button type="button" class="btn small primary db-new-more" data-act="newmenu" aria-label="New from a template">▾</button></span>
         </div>
       </div>
-      <div class="db-body db-${view.type}"></div>
+      <div class="db-body db-view-${view.type}"></div>
       <div class="db-foot muted">${rows.length} ${rows.length === 1 ? 'row' : 'rows'}${templates.length ? ` · ${templates.length} ${templates.length === 1 ? 'template' : 'templates'}` : ''}</div>`;
     const body = el.querySelector('.db-body');
     const visible = schema.props.filter((p) => !(view.hidden || []).includes(p.id));
@@ -617,7 +617,7 @@ export function mountDatabase(el, dbId, { inline = false } = {}) {
     }
     const no = t.closest('[data-new-opt]');
     if (no) {
-      const groupProp = schema.props.find((p) => p.id === el.querySelector('.db-board').dataset.group);
+      const groupProp = schema.props.find((p) => p.id === el.querySelector('.db-board[data-group]').dataset.group);
       const r = await newRow(d, view, { props: no.dataset.newOpt ? { [groupProp.id]: no.dataset.newOpt } : {} });
       render();
       focusTitle(r.id);
