@@ -1050,6 +1050,8 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .hb-hu-row { display: flex; align-items: flex-start; gap: 6px; }
 .hb-hu-row > .hb-hu { flex: 1 1 auto; min-width: 0; }
 .hb-hu-x { flex: none; border: 0; background: none; color: var(--mini-muted); font-size: 20px; line-height: 1; padding: 4px 6px; cursor: pointer; border-radius: 4px; }
+/* The × shows on hover (or keyboard focus); phones (no hover) always show it. */
+@media (hover: hover) { .hb-hu-row .hb-hu-x { opacity: 0; transition: opacity .12s; } .hb-hu-row:hover .hb-hu-x, .hb-hu-x:focus-visible { opacity: 1; } }
 .hb-hu-x:hover, .hb-hu-x:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
 .hb-hu-k { flex: none; padding: 1px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, #e0a84a 22%, transparent); color: #8a5a00; }
 .hb-hu.k-line .hb-hu-k { background: #0072ce; color: #fff; }
