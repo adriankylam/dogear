@@ -1125,5 +1125,11 @@ html[data-shell="ios"][data-home-inline="1"] .de-home:not([hidden]) { display: i
 .de-home svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 html[data-shell="ios"][data-home-inline="1"] :is(.tk-head, .sh-head) { margin-right: 56px; min-height: 44px; }
 .hw-head { margin-bottom: 10px; padding-left: 18px; }
-/* iPhone app: no page titles (Adrian). The row keeps its height so content starts below the Home button; back buttons and tools stay. */
-html[data-shell="ios"][data-home-inline="1"] :is(.tk-head, .sh-head) h1 { visibility: hidden; }
+/* iPhone app: no page titles and no empty row (Adrian): pages start at the very top; the first row leaves
+   room on the right for the fixed Home button. Header rows that still hold buttons stay, beside Home. */
+html[data-shell="ios"][data-home-inline="1"] :is(.tk-head, .sh-head) h1 { display: none; }
+html[data-shell="ios"][data-home-inline="1"] .tk-head { justify-content: flex-end; min-height: 0; margin: 0; }
+html[data-shell="ios"][data-home-inline="1"] .tk-head:not(:has(.tk-head-tools > :not([hidden]):not(.btn):not(.tk-phone-more))) .tk-head-tools:not(:has(> .btn)) { display: none; }
+html[data-shell="ios"][data-home-inline="1"] .sh-head:not(:has(> :not(h1))) { display: none; }
+html[data-shell="ios"][data-home-inline="1"] .sh-head { min-height: 44px; }
+html[data-shell="ios"][data-home-inline="1"] :is(.tk-panel > .tk-quick:first-of-type, .sh-lists > li:first-child, .hw-only > :first-child) { margin-right: 56px; }
