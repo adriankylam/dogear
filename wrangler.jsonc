@@ -57,7 +57,7 @@
     // have that entrypoint deployed first).
     { "binding": "PAWS", "service": "paws", "entrypoint": "PawsReader" },
     // Shopping: Chow's lists (chow must have the ChowShop entrypoint deployed first).
-    { "binding": "CHOW", "service": "chow", "entrypoint": "ChowShop" },
+    { "binding": "CHOW", "service": "satchel", "entrypoint": "ChowShop" },
     // Alerts: Howl's owner API (src/alerts.js; howl must be deployed first).
     { "binding": "HOWL", "service": "howl", "entrypoint": "HowlApp" },
     // Home: next trains, trams and buses near home and PTV disruptions, from adrianlam.com's
