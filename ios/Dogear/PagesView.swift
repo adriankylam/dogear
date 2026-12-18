@@ -64,71 +64,54 @@ struct PagesView: View {
                     let q = query.lowercased()
                     let hits = visible.filter { $0.displayTitle.lowercased().contains(q) }
                         .sorted { $0.updated_at > $1.updated_at }.prefix(50)
-                    Section("Pages") {
+                    Section(header: SectionHead(title: "Pages")) {
                         ForEach(Array(hits)) { row($0) }
-                        if hits.isEmpty { Text("No page titles match").foregroundStyle(.secondary) }
+                        if hits.isEmpty { Text("No page titles match").foregroundStyle(.secondary).listRowBackground(Color(uiColor: .dogearBackground)) }
                     }
                 } else {
-                    Section("Tasks") {
+                    Section(header: SectionHead(title: "Tasks")) {
                         // My tasks and the Inbox are tabs; the rest of the task screens are here.
-                        NavigationLink(value: "#/tasks/filters") { Label("Filters and labels", systemImage: "line.3.horizontal.decrease.circle") }
-                        NavigationLink(value: "#/tasks/done") { Label("Done", systemImage: "checkmark.seal") }
-                        NavigationLink(value: "#/tasks/progress") { Label("Progress", systemImage: "chart.bar") }
+                        Group {
+                            NavigationLink(value: "#/tasks/filters") { Label("Filters and labels", systemImage: "line.3.horizontal.decrease.circle") }
+                            NavigationLink(value: "#/tasks/done") { Label("Done", systemImage: "checkmark.seal") }
+                            NavigationLink(value: "#/tasks/progress") { Label("Progress", systemImage: "chart.bar") }
+                        }
+                        .listRowBackground(Color(uiColor: .dogearBackground))
                     }
                     let favs = visible.filter(\.isFavourite).sorted { $0.displayTitle < $1.displayTitle }
                     if !favs.isEmpty {
-                        Section("Favourites") { ForEach(favs) { row($0) } }
+                        Section(header: SectionHead(title: "Favourites")) { ForEach(favs) { row($0) } }
                     }
                     let recent = visible.sorted { $0.updated_at > $1.updated_at }.prefix(5)
                     if !recent.isEmpty {
-                        Section("Recent") { ForEach(Array(recent)) { row($0) } }
+                        Section(header: SectionHead(title: "Recent")) { ForEach(Array(recent)) { row($0) } }
                     }
-                    Section("Notes") {
+                    Section(header: SectionHead(title: "Notes")) {
                         OutlineGroup(tree, children: \.children) { node in row(node.page) }
                         if stored.pages.isEmpty {
                             Text(problem == nil ? "Loading…" : "No pages yet").foregroundStyle(.secondary)
+                                .listRowBackground(Color(uiColor: .dogearBackground))
                         }
                     }
                 }
                 if let problem {
-                    Section { Label(problem, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
+                    Section { Label(problem, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary).listRowBackground(Color(uiColor: .dogearBackground)) }
                 }
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle(spaces.count > 1 ? "\(spaceInfo?.symbol ?? "") \(spaceInfo?.label ?? "Dogear")" : "Dogear")
-            .toolbarTitleMenu {
-                // Tap the title to switch space (shown when there is more than one).
-                if spaces.count > 1 {
-                    ForEach(spaces) { sp in
-                        Button { chosenSpace = sp.id } label: {
-                            if sp.id == space { Label("\(sp.symbol) \(sp.label)", systemImage: "checkmark") } else { Text("\(sp.symbol) \(sp.label)") }
-                        }
-                    }
-                }
-            }
-            .searchable(text: $query, prompt: "Find a page")
+            .environment(\.defaultMinListRowHeight, 44)
+            // Styled like the other tabs (Adrian, 18 Dec): no title bar, plain rows on the app background,
+            // small grey section labels, and a top row of a find box plus round buttons ending in Home.
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .dogearBackground))
+            .safeAreaInset(edge: .top, spacing: 0) { topRow }
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable { await refresh() }
-            .toolbar {
-                // Invited people have no Home sheet, so Settings' small gear lives here for them.
-                if !isOwner {
-                    ToolbarItem(placement: .topBarLeading) { SettingsGear() }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    // The other tabs have this as a floating button; here it joins the toolbar.
-                    if isOwner {
-                        Button { TabState.shared.openHome() } label: { Image(systemName: "house") }
-                            .accessibilityLabel("Home")
-                    }
-                    Button { capturing = true } label: { Image(systemName: "square.and.pencil") }
-                        .accessibilityLabel("New note")
-                    Button { addingTask = true } label: { Image(systemName: "plus.circle.fill") }
-                        .accessibilityLabel("New task")
-                }
-            }
             .navigationDestination(for: String.self) { id in
                 EditorView(route: id.isEmpty ? nil : id)
                     .ignoresSafeArea(edges: .bottom)
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
             }
             .sheet(isPresented: $capturing) {
                 CaptureView { id in
@@ -190,6 +173,49 @@ struct PagesView: View {
         }
     }
 
+    /// Find box, then round buttons: switch space (if more than one), new note, new task, Home.
+    private var topRow: some View {
+        HStack(spacing: 8) {
+            if !isOwner { SettingsGear() }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find a page", text: $query)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                        .buttonStyle(.plain).accessibilityLabel("Clear")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(uiColor: .separator), lineWidth: 1))
+            if spaces.count > 1 {
+                Menu {
+                    ForEach(spaces) { sp in
+                        Button { chosenSpace = sp.id } label: {
+                            if sp.id == space { Label("\(sp.symbol) \(sp.label)", systemImage: "checkmark") } else { Text("\(sp.symbol) \(sp.label)") }
+                        }
+                    }
+                } label: { RoundIcon(text: spaceInfo?.symbol ?? "•") }
+                .accessibilityLabel("Space: \(spaceInfo?.label ?? "")")
+            }
+            Button { capturing = true } label: { RoundIcon(system: "square.and.pencil") }
+                .buttonStyle(.plain).accessibilityLabel("New note")
+            Button { addingTask = true } label: { RoundIcon(system: "plus") }
+                .buttonStyle(.plain).accessibilityLabel("New task")
+            if isOwner {
+                Button { TabState.shared.openHome() } label: { RoundIcon(system: "house") }
+                    .buttonStyle(.plain).accessibilityLabel("Home")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(Color(uiColor: .dogearBackground))
+    }
+
     private func row(_ p: PageSummary) -> some View {
         NavigationLink(value: p.id) {
             HStack(spacing: 10) {
@@ -198,6 +224,7 @@ struct PagesView: View {
                 Text(p.displayTitle).lineLimit(1)
             }
         }
+        .listRowBackground(Color(uiColor: .dogearBackground))
     }
 
     private func refresh() async {
@@ -216,5 +243,32 @@ struct PagesView: View {
         } catch {
             problem = stored.pages.isEmpty ? "Can't reach Dogear. Pull down to try again." : "Offline. Showing the list from your last visit."
         }
+    }
+}
+
+/// Section label like the web tabs' (small, grey, capitals).
+private struct SectionHead: View {
+    let title: String
+    var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 13, weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(.secondary)
+    }
+}
+
+/// The 44 pt round button the web tabs use (Home, sort, search).
+struct RoundIcon: View {
+    var system: String? = nil
+    var text: String? = nil
+    var body: some View {
+        Group {
+            if let system { Image(systemName: system).font(.system(size: 18, weight: .regular)) } else { Text(text ?? "").font(.system(size: 18)) }
+        }
+        .foregroundStyle(.primary)
+        .frame(width: 44, height: 44)
+        .background(Circle().fill(Color(uiColor: .systemBackground)))
+        .overlay(Circle().stroke(Color(uiColor: .separator), lineWidth: 1))
+        .contentShape(Circle())
     }
 }
