@@ -1103,3 +1103,9 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 /* iPhone Alerts tab: alerts only (no Send/Apps/Devices/Settings tabs). */
 .hw-only .hw-tabs { display: none; }
 .hw-host .hw-alert { touch-action: pan-y; will-change: transform; }
+/* Phone swipe back: the screen underneath shows while the top one slides away. */
+@media (max-width: 800px) {
+  .fd-wrap[data-peek] > * { grid-area: 1 / 1; }
+  .fd-wrap[data-peek="list"] .fd-list, .fd-wrap[data-peek="sources"] .fd-sources { display: flex; flex-direction: column; z-index: 0; }
+  .fd-wrap[data-peek] .fd-reader, .fd-wrap[data-peek="sources"] .fd-list { position: relative; z-index: 1; box-shadow: -8px 0 24px rgba(0, 0, 0, .12); background-color: var(--ios-bg, var(--mini-bg)); }
+}

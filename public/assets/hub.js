@@ -1097,24 +1097,51 @@ export function mountFeeds(el, rest = '') {
   const onEdgeStart = (e) => {
     const t = e.touches[0];
     if (!PHONE() || t.clientX > EDGE || !backHash()) { edge = null; return; }
-    edge = { x: t.clientX, y: t.clientY, dx: 0, on: false, pane: articleId ? readEl : listEl };
+    edge = { x: t.clientX, y: t.clientY, dx: 0, on: false, raf: 0, pane: articleId ? readEl : listEl };
+  };
+  // Smooth (Adrian, 18 Dec): the pane moves once per frame, and a finished swipe slides it the
+  // rest of the way off in the same .18 s before going back, instead of jumping.
+  const paint = (ed) => {
+    ed.raf = 0; ed.pane.style.transform = `translate3d(${ed.dx}px,0,0)`;
+    if (ed.under) ed.under.style.transform = `translate3d(${Math.round((ed.dx - (ed.pane.offsetWidth || window.innerWidth)) * 0.3)}px,0,0)`;
   };
   const onEdgeMove = (e) => {
     if (!edge) return;
     const t = e.touches[0];
     const dx = t.clientX - edge.x, dy = t.clientY - edge.y;
     if (!edge.on) { if (Math.abs(dy) > 14 && Math.abs(dy) > dx) { edge = null; return; } if (dx > 10) edge.on = true; else return; }
+    if (!edge.dx) {
+      edge.pane.style.transition = 'none'; edge.pane.style.willChange = 'transform';
+      // Show the screen we're going back to underneath, like iOS (when it has been drawn).
+      const under = articleId ? listEl : $('.fd-sources', el);
+      if (under && under.childElementCount) { edge.under = under; under.closest('.fd-wrap').dataset.peek = articleId ? 'list' : 'sources'; under.style.transition = 'none'; }
+    }
     edge.dx = Math.max(0, dx);
-    edge.pane.style.transition = 'none';
-    edge.pane.style.transform = `translateX(${edge.dx}px)`;
+    if (!edge.raf) edge.raf = requestAnimationFrame(() => edge && paint(edge));
   };
   const onEdgeEnd = () => {
     if (!edge) return;
-    const { pane, dx, on } = edge; edge = null;
+    const { pane, dx, on, raf, under } = edge; edge = null;
+    if (raf) cancelAnimationFrame(raf);
     if (!on) return;
-    pane.style.transition = 'transform .18s ease-out';
-    if (dx > Math.min(110, window.innerWidth * 0.28)) location.hash = backHash();
-    else pane.style.transform = '';
+    const ease = 'transform .18s cubic-bezier(.2,.7,.3,1)';
+    pane.style.transition = ease;
+    if (under) under.style.transition = ease;
+    const w = pane.offsetWidth || window.innerWidth;
+    const done = () => {
+      pane.style.willChange = '';
+      if (under) { under.style.transition = ''; under.style.transform = ''; const wr = under.closest('.fd-wrap'); if (wr) delete wr.dataset.peek; }
+    };
+    if (dx > Math.min(110, window.innerWidth * 0.28)) {
+      const to = backHash();
+      pane.style.transform = `translate3d(${w}px,0,0)`;
+      if (under) under.style.transform = 'translate3d(0,0,0)';
+      setTimeout(() => { done(); location.hash = to; }, 180);
+    } else {
+      pane.style.transform = '';
+      if (under) under.style.transform = `translate3d(${Math.round(-w * 0.3)}px,0,0)`;
+      setTimeout(done, 180);
+    }
   };
   // Pull down at the top of the phone list to refresh. A ring fills in as you pull; let go
   // once it's full and Paws checks the feeds, then the list reloads.
