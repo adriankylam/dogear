@@ -953,6 +953,12 @@ export function mountFeeds(el, rest = '') {
     document.body.append(box);
   }
   const onClick = (e) => {
+    // Tap the header (not one of its buttons) = back to the top, like tapping the status bar in Reeder.
+    if (e.target.closest('.fd-phead') && !e.target.closest('a, button, input')) {
+      e.preventDefault();
+      listEl.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const pic = e.target.closest('.fd-body img, img.fd-hero');
     if (pic && !e.target.closest('a')) { e.preventDefault(); openPicture(pic); return; }
     const a = e.target.closest('[data-act]');
