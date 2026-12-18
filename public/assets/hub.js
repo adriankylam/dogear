@@ -451,7 +451,7 @@ const CAUGHT_UP = [
   "All caught up. Smug face permitted.",
   "You're at the end of the internet. Mind the gap.",
   "No new posts. The bloggers are all at brunch.",
-  "Feed complete. Please collect your gold star at the front desk.",
+  "Please collect your gold star at the front desk.",
   "All read. Go stare out a window like it's 1995.",
   "Nothing new. Even the tech news has run out of phones.",
   "Empty feed, full brain.",
@@ -476,9 +476,11 @@ const CAUGHT_UP = [
   "No unread. The internet owes you nothing.",
   "All caught up. Go and do something wonderful.",
   "The end. Fin. Finito. Pau.",
-  "Feed finished. You may now return to your regularly scheduled life."
+  "You may now return to your regularly scheduled life."
 ];
 let caughtUpPick = null;
+// Adrian 18 Dec: "Feed complete" on its own line, a blank line, then the random line.
+function caughtUpHtml() { return `<p class="fd-done">Feed complete</p><p>${esc(caughtUp())}</p>`; }
 function caughtUp() {
   if (caughtUpPick == null) caughtUpPick = CAUGHT_UP[Math.floor(Math.random() * CAUGHT_UP.length)];
   return caughtUpPick;
@@ -732,7 +734,7 @@ export function mountFeeds(el, rest = '') {
       <button type="button" class="icon-btn fd-sort" data-act="fd-sort" aria-label="${sortLabel()}" title="${sortLabel()}" data-old="${oldest()}">${ICON.sort}</button>
       <button type="button" class="icon-btn" data-act="fd-markall" aria-label="Mark all as read" title="Mark all as read (A)">${ICON.checkAll}</button>
       <button type="button" class="icon-btn" data-act="fd-listmenu" aria-label="More">${ICONS.dots}</button></div>
-      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : L.items.length ? L.items.map(rowHtml).join('') + (L.more ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : `<div class="fd-empty"><p>${unreadOnly() ? esc(caughtUp()) : 'Nothing here yet.'}</p></div>`}</div>`;
+      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : L.items.length ? L.items.map(rowHtml).join('') + (L.more ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : `<div class="fd-empty">${unreadOnly() ? caughtUpHtml() : '<p>Nothing here yet.</p>'}</div>`}</div>`;
     const on = articleId && $(`.fd-row[data-id="${articleId}"]`, listEl);
     sizeRest();
     if (on) { on.classList.add('on'); if (!PHONE()) on.scrollIntoView({ block: 'nearest' }); }
@@ -787,7 +789,7 @@ export function mountFeeds(el, rest = '') {
         <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button>${homeCirc()}</div>
       <div class="fd-ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="fd-ptr-bg" cx="12" cy="12" r="9"/><circle class="fd-ptr-arc" cx="12" cy="12" r="9" pathLength="100"/></svg></div>
       <div class="fd-psearch"${searchOpen ? '' : ' hidden'}><input type="search" placeholder="Search these articles" value="${esc(query)}" aria-label="Search these articles"></div>
-      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty"><p>${show === 'unread' ? esc(caughtUp()) : 'Nothing here yet.'}</p></div>`}</div>
+      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty">${show === 'unread' ? caughtUpHtml() : '<p>Nothing here yet.</p>'}</div>`}</div>
       <div class="fd-ptools"><button type="button" class="fd-circ fd-float" data-act="fd-markall" aria-label="Mark all as read">${ICON.check}</button>
         <div class="fd-seg fd-float" role="group" aria-label="Show">${[['starred', 'Starred', ICON.star], ['unread', 'Unread', ICON.dot], ['all', 'Everything', ICON.lines]].map(([v, l, ic]) => `<button type="button" data-act="fd-show" data-show="${v}" aria-label="${l}" aria-pressed="${show === v}"${show === v ? ' class="on"' : ''}>${ic}</button>`).join('')}</div></div>`;
     sizeRest();

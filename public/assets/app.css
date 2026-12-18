@@ -1159,3 +1159,4 @@ html[data-shell="ios"][data-home-inline="1"] .sh-wrap > .sh-add { margin-right: 
 .hb-grid > * { min-width: 0; }
 /* iPhone app Alerts (Adrian 18 Dec): the search row ends before the Home button instead of running under it (look unchanged). */
 html[data-shell="ios"][data-home-inline="1"] .hw-only .hw-bar { margin-right: 56px; }
+.fd-empty .fd-done { margin: 0 0 1.4em; font-weight: 600; color: var(--mini-text); }
