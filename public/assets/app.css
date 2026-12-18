@@ -1133,3 +1133,4 @@ html[data-shell="ios"][data-home-inline="1"] .tk-head:not(:has(.tk-head-tools > 
 html[data-shell="ios"][data-home-inline="1"] .sh-head:not(:has(> :not(h1))) { display: none; }
 html[data-shell="ios"][data-home-inline="1"] .sh-head { min-height: 44px; }
 html[data-shell="ios"][data-home-inline="1"] :is(.tk-panel > .tk-quick:first-of-type, .sh-lists > li:first-child, .hw-only > :first-child) { margin-right: 56px; }
+html[data-shell="ios"][data-home-inline="1"] .sh-wrap { padding-top: 8px; }
