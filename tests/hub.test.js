@@ -236,3 +236,65 @@ test('Parcel alerts: settings and a test alert go to Paws over PawsReader, only 
   const none = await client(freshEnv())('GET', '/api/v1/hub/parcels/settings');
   assert.equal(none.status, 503);
 });
+
+test('Widget: next trains to the city and the weather now, in one answer', async () => {
+  const { widgetData, shareUrl } = await import('../src/hub.js');
+  const now = Date.parse('2026-12-18T08:00:00Z');
+  const at = (m) => new Date(now + m * 60000).toISOString();
+  const board = { stale: false, stops: [
+    { mode: 'train', name: 'Fairfield', arrivals: 'city', departures: [{ scheduled: at(3) }] },
+    { mode: 'train', name: 'Fairfield', toward: 'city', departures: [
+      { scheduled: at(-5), line: 'Hurstbridge' },
+      { scheduled: at(4), estimated: at(6), platform: '1', destination: 'Flinders Street', line: 'Hurstbridge' },
+      { scheduled: at(16), cancelled: true, line: 'Hurstbridge' },
+    ] },
+  ], disruptions: [{ planned: true, title: 'Buses replace trains Sat', lines: ['Hurstbridge'] }, { title: 'Delays up to 10 min', lines: ['Hurstbridge'] }] };
+  const wx = { place: 'Fairfield', now: { temp: 22, feels: 21, code: 2, text: 'Partly cloudy', day: true }, today: { max: 27, min: 14, rain: 30 }, hours: [{ at: '20:00', temp: 21, code: 3, rain: 10, day: true }] };
+  const w = widgetData(board, wx, now);
+  assert.equal(w.train.stop, 'Fairfield');
+  assert.equal(w.train.toward, 'City');
+  assert.equal(w.train.departures.length, 2, 'gone trains are left out');
+  assert.deepEqual(w.train.departures[0], { at: at(6), live: true, late: 2, cancelled: false, platform: '1', destination: 'Flinders Street', line: 'Hurstbridge' });
+  assert.equal(w.train.departures[1].cancelled, true);
+  assert.equal(w.train.disruption, 'Delays up to 10 min');
+  assert.equal(w.weather.temp, 22);
+  assert.equal(w.weather.max, 27);
+  assert.equal(w.weather.hours.length, 1);
+  const bad = widgetData({ error: 'Departures need a PTV key' }, null, now);
+  assert.equal(bad.train.error, 'Departures need a PTV key');
+  assert.equal(bad.weather, null);
+  assert.equal(shareUrl('https://ex.com/a?b=1'), 'https://ex.com/a?b=1');
+  assert.equal(shareUrl('javascript:alert(1)'), null);
+  assert.equal(shareUrl('file:///etc/passwd'), null);
+});
+
+test('Widget route works without departures or weather', async () => {
+  const r = await client(freshEnv({}))('GET', '/api/v1/hub/widget');
+  assert.equal(r.status, 200);
+  assert.ok(r.data.train.error);
+});
+
+test('Share button sends a page to Paws or Scout over their bindings', async () => {
+  const sent = [];
+  const env = freshEnv({
+    PAWS: { fetch: async () => new Response('x'), async save(x) { sent.push(['paws', x]); return { ok: true, id: 9, created: true, title: 'A page' }; } },
+    SCOUT: { async clip(x) { sent.push(['scout', x]); return { ok: true, id: 'p1', url: 'https://scout.adrianlam.com/books/inbox/page/p1', book: 'Inbox' }; } },
+  });
+  const api = client(env);
+  let r = await api('POST', '/api/v1/hub/share', { to: 'paws', url: 'https://ex.com/a', title: ' A page ' });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.id, 9);
+  assert.deepEqual(sent[0], ['paws', { url: 'https://ex.com/a', title: 'A page', note: '' }]);
+  r = await api('POST', '/api/v1/hub/share', { to: 'scout', url: 'https://ex.com/a', title: 'A page', text: 'quote', note: 'why' });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.book, 'Inbox');
+  assert.deepEqual(sent[1], ['scout', { url: 'https://ex.com/a', title: 'A page', text: 'quote', note: 'why' }]);
+  r = await api('POST', '/api/v1/hub/share', { to: 'paws', url: 'javascript:alert(1)' });
+  assert.equal(r.status, 400);
+  r = await api('POST', '/api/v1/hub/share', { to: 'elsewhere', url: 'https://ex.com' });
+  assert.equal(r.status, 400);
+  r = await client(freshEnv({}))('POST', '/api/v1/hub/share', { to: 'scout', url: 'https://ex.com' });
+  assert.equal(r.status, 503);
+  r = await client(freshEnv({ PAWS: { async save() { return { ok: false, status: 409, code: 'too_many', error: 'Paws keeps at most 5000 saved articles.' }; } } }))('POST', '/api/v1/hub/share', { to: 'paws', url: 'https://ex.com' });
+  assert.equal(r.status, 409);
+});

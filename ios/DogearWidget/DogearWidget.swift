@@ -164,5 +164,6 @@ struct DogearWidgets: WidgetBundle {
     var body: some Widget {
         DogearTasksWidget()
         HowlGlanceWidget()
+        TrainWeatherWidget()
     }
 }

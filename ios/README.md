@@ -22,8 +22,15 @@ A SwiftUI app around Dogear's own web editor (the "middle path"):
 - **Widget** (`DogearWidget/`): "My tasks" for the Home Screen (small, medium, large) and the Lock
   Screen: what's due today and overdue, with a tick box per task (runs in the widget through the
   tasks API, `WidgetIntent.swift`). Tapping it opens the task list (`dogear://tasks`).
-- **Share sheet** (`DogearShare/`): "Add to Dogear" makes a task from shared text or a link (the
-  words are read like quick add; the link goes in the notes).
+- **Next train widget** (`DogearWidget/TrainWeather.swift`, owner only): the next trains from home
+  to the city (adrianlam.com's departures board, same stops as Home) and the Fairfield weather now,
+  from `GET /api/app/v1/hub/widget`. Small, medium and Lock Screen sizes; it asks every 15 minutes
+  and counts the minutes down by itself in between. Tapping it opens Home (`dogear://home`).
+- **Share sheet** (`DogearShare/`): one "Dogear" button that sends a page to a **Task** (quick-add
+  words, link in the notes), a **Note** (a page with the link, selected text as a quote and your
+  note), **Paws** (Saved, read later; `PawsReader.save`) or **Scout** (a page in the wiki's Inbox
+  book; `ScoutClip.clip`). Paws and Scout are owner only and go through `POST /api/app/v1/hub/share`.
+  Safari's page title and selected text come from `Preprocess.js`. The last target is remembered.
 - The app, widget and share sheet read the device key from one Keychain group
   (`<team>.com.adrianlam.dogear.shared`, entitlements in `project.yml`). The TestFlight job gives
   the unsigned archive those entitlements before the export signs it. If the group isn't there,

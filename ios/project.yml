@@ -71,7 +71,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.adrianlam.dogear.pair
             CFBundleURLSchemes: [dogear]
-  # "My tasks" on the Home Screen and Lock Screen.
+  # "My tasks", "Howl glance" and "Next train" (trains + weather) on the Home Screen and Lock Screen.
   DogearWidget:
     type: app-extension
     platform: iOS
@@ -94,12 +94,15 @@ targets:
       properties:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
-  # "Add to Dogear" in the Share sheet.
+  # "Dogear" in the Share sheet: send a page to a task, a note, Paws or Scout.
   DogearShare:
     type: app-extension
     platform: iOS
     sources:
       - path: DogearShare
+        excludes: ["Preprocess.js"]
+      - path: DogearShare/Preprocess.js
+        buildPhase: resources
       - path: Shared
     settings:
       base:
@@ -122,6 +125,9 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+            # Safari runs it first: the page's title and any selected text.
+            NSExtensionJavaScriptPreprocessingFile: Preprocess
   # Howl alerts: adds the alert's picture before the notification shows.
   DogearAlerts:
     type: app-extension

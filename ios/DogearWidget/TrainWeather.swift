@@ -1,0 +1,310 @@
+import SwiftUI
+import WidgetKit
+
+// "Next train" on the Home Screen and Lock Screen: the next trains from home toward the city
+// (adrianlam.com's departures board, the same stops as Dogear's Home) and the weather in
+// Fairfield now, from GET /api/app/v1/hub/widget. Owner only (the board is the owner's).
+// The widget asks every 15 minutes and counts the minutes down on its own in between.
+
+struct TrainDeparture: Decodable, Hashable {
+    let at: Date
+    let live: Bool
+    let late: Int
+    let cancelled: Bool
+    let platform: String?
+    let destination: String?
+}
+
+struct TrainBoard: Decodable {
+    let stop: String?
+    let toward: String?
+    let departures: [TrainDeparture]
+    let stale: Bool?
+    let error: String?
+    let disruption: String?
+}
+
+struct WidgetWeather: Decodable {
+    let place: String?
+    let temp: Int?
+    let code: Int?
+    let text: String?
+    let day: Bool?
+    let max: Int?
+    let min: Int?
+    let rain: Int?
+}
+
+struct TrainWeatherData: Decodable {
+    let train: TrainBoard?
+    let weather: WidgetWeather?
+
+    static func decode(_ data: Data) throws -> TrainWeatherData {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .custom { dec in
+            let s = try dec.singleValueContainer().decode(String.self)
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = f.date(from: s) { return date }
+            f.formatOptions = [.withInternetDateTime]
+            if let date = f.date(from: s) { return date }
+            throw DecodingError.dataCorrupted(.init(codingPath: dec.codingPath, debugDescription: "Bad date \(s)"))
+        }
+        return try d.decode(TrainWeatherData.self, from: data)
+    }
+}
+
+struct TrainWeatherEntry: TimelineEntry {
+    let date: Date
+    let data: TrainWeatherData?
+    let problem: String?
+
+    /// Trains still to come at this entry's time (a train that left a minute ago is gone).
+    var upcoming: [TrainDeparture] {
+        (data?.train?.departures ?? []).filter { $0.at.timeIntervalSince(date) > -30 }
+    }
+
+    var next: TrainDeparture? { upcoming.first { !$0.cancelled } }
+
+    func minutes(_ d: TrainDeparture) -> Int { max(0, Int((d.at.timeIntervalSince(date) / 60).rounded(.down))) }
+
+    func when(_ d: TrainDeparture) -> String {
+        if d.cancelled { return "Cancelled" }
+        let m = minutes(d)
+        return m == 0 ? "Now" : m < 60 ? "\(m) min" : TrainWords.clock(d.at)
+    }
+}
+
+enum TrainWords {
+    static func clock(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_AU")
+        f.timeZone = TimeZone(identifier: "Australia/Melbourne")
+        f.dateFormat = "h:mm"
+        return f.string(from: date)
+    }
+
+    /// Open-Meteo's weather code as an SF Symbol.
+    static func symbol(_ code: Int?, day: Bool) -> String {
+        switch code ?? -1 {
+        case 0: return day ? "sun.max.fill" : "moon.stars.fill"
+        case 1, 2: return day ? "cloud.sun.fill" : "cloud.moon.fill"
+        case 3: return "cloud.fill"
+        case 45, 48: return "cloud.fog.fill"
+        case 51...57: return "cloud.drizzle.fill"
+        case 61...67, 80...82: return "cloud.rain.fill"
+        case 71...77, 85, 86: return "cloud.snow.fill"
+        case 95...99: return "cloud.bolt.rain.fill"
+        default: return "thermometer.medium"
+        }
+    }
+}
+
+struct TrainWeatherProvider: TimelineProvider {
+    static let sample: TrainWeatherData = {
+        let now = Date()
+        return TrainWeatherData(
+            train: TrainBoard(stop: "Fairfield", toward: "City", departures: [
+                TrainDeparture(at: now.addingTimeInterval(4 * 60), live: true, late: 0, cancelled: false, platform: "1", destination: "Flinders Street"),
+                TrainDeparture(at: now.addingTimeInterval(16 * 60), live: true, late: 2, cancelled: false, platform: "1", destination: "Flinders Street"),
+                TrainDeparture(at: now.addingTimeInterval(28 * 60), live: false, late: 0, cancelled: false, platform: "1", destination: "Flinders Street"),
+            ], stale: false, error: nil, disruption: nil),
+            weather: WidgetWeather(place: "Fairfield", temp: 22, code: 2, text: "Partly cloudy", day: true, max: 27, min: 14, rain: 20))
+    }()
+
+    func placeholder(in context: Context) -> TrainWeatherEntry {
+        TrainWeatherEntry(date: .now, data: Self.sample, problem: nil)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (TrainWeatherEntry) -> Void) {
+        if context.isPreview { completion(placeholder(in: context)); return }
+        Task { completion(await load().first ?? placeholder(in: context)) }
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<TrainWeatherEntry>) -> Void) {
+        Task {
+            let entries = await load()
+            // Ask again in 15 minutes (5 if it failed); in between, one entry a minute counts down.
+            let again = Date().addingTimeInterval(entries.first?.data == nil ? 5 * 60 : 15 * 60)
+            completion(Timeline(entries: entries, policy: .after(again)))
+        }
+    }
+
+    private func load() async -> [TrainWeatherEntry] {
+        guard let link = Keychain.load(), link.token.hasPrefix("dg1_") else {
+            return [TrainWeatherEntry(date: .now, data: nil, problem: "Open Dogear once to show your trains here.")]
+        }
+        do {
+            let raw = try await APIClient(link: link).request("GET", "hub/widget")
+            let data = try TrainWeatherData.decode(raw)
+            let start = Calendar.current.dateInterval(of: .minute, for: .now)?.start ?? .now
+            return [TrainWeatherEntry(date: .now, data: data, problem: nil)]
+                + (1...15).map { TrainWeatherEntry(date: start.addingTimeInterval(Double($0) * 60), data: data, problem: nil) }
+        } catch {
+            return [TrainWeatherEntry(date: .now, data: nil, problem: "Couldn't reach Dogear.")]
+        }
+    }
+}
+
+struct TrainWeatherView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: TrainWeatherEntry
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryInline: Text(inlineText)
+            case .accessoryCircular: circular
+            case .accessoryRectangular: rectangular
+            case .systemMedium: medium
+            default: small
+            }
+        }
+        .widgetURL(URL(string: "dogear://home"))
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+
+    private var weather: WidgetWeather? { entry.data?.weather }
+    private var train: TrainBoard? { entry.data?.train }
+
+    private var temp: String { weather?.temp.map { "\($0)°" } ?? "–" }
+    private var symbol: String { TrainWords.symbol(weather?.code, day: weather?.day ?? true) }
+    private var heading: String {
+        [train?.stop, train?.toward.map { "to \($0)" }].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private var inlineText: String {
+        if let n = entry.next { return "🚆 \(entry.when(n)) · \(temp)" }
+        return entry.data == nil ? "Dogear" : "No trains soon · \(temp)"
+    }
+
+    private var circular: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            VStack(spacing: 0) {
+                Image(systemName: "tram.fill").font(.caption2)
+                if let n = entry.next {
+                    Text(entry.minutes(n) < 60 ? "\(entry.minutes(n))" : TrainWords.clock(n.at)).font(.title3.bold()).minimumScaleFactor(0.6)
+                    Text("min").font(.system(size: 9))
+                } else { Text("–").font(.title3.bold()) }
+            }
+        }
+    }
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Image(systemName: "tram.fill")
+                Text(entry.upcoming.prefix(3).map { entry.when($0) }.joined(separator: ", ").ifEmpty(problemText)).lineLimit(1)
+            }.font(.headline).widgetAccentable()
+            Text(heading.ifEmpty("Next trains")).font(.caption).lineLimit(1)
+            HStack(spacing: 3) {
+                Image(systemName: symbol)
+                Text("\(temp) \(weather?.text ?? "")").lineLimit(1)
+            }.font(.caption)
+        }
+    }
+
+    private var problemText: String {
+        entry.problem ?? train?.error ?? "No trains soon"
+    }
+
+    private var small: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(heading.ifEmpty("Next train"), systemImage: "tram.fill")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            if let n = entry.next {
+                Text(entry.when(n)).font(.system(size: 30, weight: .bold, design: .rounded)).minimumScaleFactor(0.6).lineLimit(1)
+                Text(detail(n)).font(.caption2).foregroundStyle(n.late > 0 ? .orange : .secondary).lineLimit(1)
+                let rest = entry.upcoming.drop(while: { $0 != n }).dropFirst().prefix(2)
+                if !rest.isEmpty {
+                    Text("then " + rest.map { entry.when($0) }.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else {
+                Text(problemText).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+            }
+            Spacer(minLength: 0)
+            weatherLine
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var weatherLine: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).symbolRenderingMode(.multicolor)
+            Text(temp).font(.subheadline.weight(.semibold))
+            if let hi = weather?.max, let lo = weather?.min {
+                Text("\(hi)° / \(lo)°").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    private var medium: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(heading.ifEmpty("Next trains"), systemImage: "tram.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                if entry.upcoming.isEmpty {
+                    Spacer(minLength: 0)
+                    Text(problemText).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                } else {
+                    ForEach(entry.upcoming.prefix(3), id: \.self) { d in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(entry.when(d))
+                                .font(.headline.monospacedDigit())
+                                .strikethrough(d.cancelled)
+                                .foregroundStyle(d.cancelled ? .red : .primary)
+                            Spacer(minLength: 4)
+                            Text(detail(d)).font(.caption2).foregroundStyle(d.late > 0 ? .orange : .secondary).lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                if let dis = train?.disruption {
+                    Label(dis, systemImage: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.orange).lineLimit(1)
+                } else if train?.stale == true {
+                    Text("Timetable times (not live)").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            VStack(alignment: .leading, spacing: 3) {
+                Text(weather?.place ?? "Weather").font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    Image(systemName: symbol).symbolRenderingMode(.multicolor).font(.title2)
+                    Text(temp).font(.system(size: 28, weight: .bold, design: .rounded))
+                }
+                if let t = weather?.text { Text(t).font(.caption).lineLimit(1) }
+                if let hi = weather?.max, let lo = weather?.min { Text("H \(hi)°  L \(lo)°").font(.caption2).foregroundStyle(.secondary) }
+                if let r = weather?.rain, r > 0 { Label("\(r)%", systemImage: "umbrella.fill").font(.caption2).foregroundStyle(.secondary) }
+                Spacer(minLength: 0)
+            }
+            .frame(width: 96, alignment: .leading)
+        }
+    }
+
+    /// "4:52 · plat 1 · 2 late" under a train.
+    private func detail(_ d: TrainDeparture) -> String {
+        var parts = [TrainWords.clock(d.at)]
+        if let p = d.platform { parts.append("plat \(p)") }
+        if d.late > 0 { parts.append("\(d.late) late") }
+        if !d.live && !d.cancelled { parts.append("timetable") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private extension String {
+    func ifEmpty(_ other: String) -> String { isEmpty ? other : self }
+}
+
+struct TrainWeatherWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DogearTrainWeather", provider: TrainWeatherProvider()) { entry in
+            TrainWeatherView(entry: entry)
+        }
+        .configurationDisplayName("Next train")
+        .description("Your next trains to the city and the weather in Fairfield.")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+    }
+}

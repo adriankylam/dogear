@@ -42,12 +42,14 @@ final class Session: ObservableObject {
         return true
     }
 
-    /// dogear://pair?... links this iPhone; dogear://tasks (from the widget) opens the task list.
+    /// dogear://pair?... links this iPhone; dogear://tasks (from the widget) opens the task list;
+    /// dogear://home (the train and weather widget) opens Home.
     func open(url: URL) {
         switch url.host {
         case "pair": pair(with: url.absoluteString)
         case "tasks": openRoute = "#/tasks"
         case "alerts": openRoute = "#/alerts"
+        case "home": openRoute = "#/home"
         default: break
         }
     }

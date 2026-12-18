@@ -66,3 +66,32 @@ enum TaskWords {
     }
 }
 
+
+// The Share button's other targets: a Dogear page with the link, and Paws or Scout through
+// POST /api/app/v1/hub/share (owner only).
+struct ShareResult: Decodable { let ok: Bool; let to: String?; let url: String?; let book: String? }
+
+extension APIClient {
+    /// A page: your note, the selected text as a quote, then the link (title as its words).
+    func createClip(title: String, link: URL?, quote: String, note: String) async throws -> String {
+        let id = Self.newID()
+        var blocks: [[String: Any]] = []
+        for line in note.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            blocks.append(["id": Self.newID(10), "type": "p", "text": Self.escape(line)])
+        }
+        for line in quote.prefix(20000).components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            blocks.append(["id": Self.newID(10), "type": "quote", "text": Self.escape(line)])
+        }
+        if let link {
+            let href = Self.escape(link.absoluteString).replacingOccurrences(of: "\"", with: "&quot;")
+            blocks.append(["id": Self.newID(10), "type": "p", "text": "<a href=\"\(href)\">\(Self.escape(link.host ?? link.absoluteString))</a>"])
+        }
+        _ = try await request("POST", "pages", json: ["id": id, "title": title, "content": blocks])
+        return id
+    }
+
+    func share(to: String, link: URL, title: String, text: String, note: String) async throws -> ShareResult {
+        let data = try await request("POST", "hub/share", json: ["to": to, "url": link.absoluteString, "title": title, "text": text, "note": note])
+        return try JSONDecoder().decode(ShareResult.self, from: data)
+    }
+}

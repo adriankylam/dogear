@@ -154,6 +154,40 @@ export function briefingText(text, config) {
   return String(text || '').split('\n').filter((l) => !RSS_WORDS.test(l)).join('\n');
 }
 
+// ---------- Widget and Share button ----------
+const clipText = (v, n) => (typeof v === 'string' ? v.replace(/\u0000/g, '').trim().slice(0, n) : '');
+export function shareUrl(v) {
+  if (typeof v !== 'string' || v.length > 2000) return null;
+  try { const u = new URL(v.trim()); return /^https?:$/.test(u.protocol) && u.hostname ? u.href : null; } catch { return null; }
+}
+
+// The widget's answer: the first train stop that heads to the city (the board's default stop),
+// its next few trains still to come, the first disruption on that line, and the weather now.
+export function widgetData(board, wx, now = Date.now()) {
+  const out = { updated: new Date(now).toISOString(), train: null, weather: null };
+  if (board && !board.error) {
+    const stops = board.stops || [];
+    const stop = stops.find((s) => s.mode === 'train' && !s.arrivals && s.toward === 'city') || stops.find((s) => s.mode === 'train' && !s.arrivals) || stops.find((s) => !s.arrivals);
+    if (stop) {
+      const deps = (stop.departures || []).map((d) => {
+        const at = d.estimated || d.scheduled;
+        const t = Date.parse(at);
+        if (!Number.isFinite(t) || t < now - 30e3) return null;
+        const late = d.estimated && d.scheduled ? Math.round((Date.parse(d.estimated) - Date.parse(d.scheduled)) / 60000) : 0;
+        return { at: new Date(t).toISOString(), live: !!d.estimated, late: late > 1 ? late : 0, cancelled: !!d.cancelled, platform: d.platform || null, destination: d.destination || null, line: d.line || null };
+      }).filter(Boolean).slice(0, 6);
+      const lineNames = new Set(deps.map((d) => d.line).filter(Boolean));
+      const dis = (board.disruptions || []).find((d) => !d.planned && (!lineNames.size || !(d.lines || []).length || (d.lines || []).some((l) => lineNames.has(l))));
+      out.train = { stop: stop.name || 'Station', mode: stop.mode || 'train', toward: stop.toward === 'city' ? 'City' : stop.toward || null, departures: deps, stale: !!board.stale, error: stop.error || null, disruption: dis ? String(dis.title || '').slice(0, 140) : null };
+    }
+  } else if (board && board.error) out.train = { error: String(board.error).slice(0, 140), departures: [] };
+  if (wx && wx.now) {
+    out.weather = { place: wx.place || 'Fairfield', temp: wx.now.temp, feels: wx.now.feels, code: wx.now.code, text: wx.now.text, day: wx.now.day, max: wx.today ? wx.today.max : null, min: wx.today ? wx.today.min : null, rain: wx.today ? wx.today.rain : null,
+      hours: (wx.hours || []).slice(0, 4).map((h) => ({ at: h.at, temp: h.temp, code: h.code, rain: h.rain, day: h.day })) };
+  }
+  return out;
+}
+
 // ---------- Routes ----------
 export const hubRoutes = {
   // ----- Home -----
@@ -186,6 +220,38 @@ export const hubRoutes = {
       if (b && b.error) return error(b.code === 'not_set_up' ? 503 : b.code === 'rate_limited' ? 429 : 502, b.code || 'unavailable', b.error);
       return json(b);
     } catch (e) { return error(502, 'unavailable', e.message || 'Departures are not available right now'); }
+  },
+  // The iPhone Home Screen widget: next trains from home toward the city and the weather now,
+  // in one small answer (the widget asks every 15 minutes and counts down on its own between).
+  'GET /api/v1/hub/widget': async (req, env) => {
+    const [board, wx] = await Promise.all([
+      env.DEPARTURES ? timed(env.DEPARTURES.board(), 9000, 'Departures').catch((e) => ({ error: e.message || 'Departures are not available right now' })) : { error: 'Departures are not connected yet' },
+      weather().catch(() => null),
+    ]);
+    return json(widgetData(board, wx));
+  },
+  // The Share button on the iPhone: send a web page to Paws (Saved, read later) or Scout (a page
+  // in its Inbox book). Body { to: 'paws' | 'scout', url, title?, text?, note? }. Owner only.
+  'POST /api/v1/hub/share': async (req, env) => {
+    const b = await readBody(req);
+    const url = shareUrl(b && b.url);
+    if (!url) return error(400, 'bad_url', 'Share a web page (http or https link)');
+    const title = clipText(b.title, 300), text = clipText(b.text, 20000), note = clipText(b.note, 2000);
+    if (b.to === 'paws') {
+      if (!env.PAWS || typeof env.PAWS.save !== 'function') return notSetUp('Paws', 'deploy Paws with PawsReader.save');
+      let r;
+      try { r = await timed(env.PAWS.save({ url, title, note }), 15000, 'Paws'); } catch (e) { return pawsFail(e); }
+      if (!r || !r.ok) return error((r && r.status) || 502, (r && r.code) || 'paws_error', (r && r.error) || 'Paws could not save it');
+      return json({ ok: true, to: 'paws', id: r.id, created: !!r.created, title: r.title || title || url }, { status: r.created ? 201 : 200 });
+    }
+    if (b.to === 'scout') {
+      if (!env.SCOUT || typeof env.SCOUT.clip !== 'function') return notSetUp('Scout', "Scout's wiki isn't ready for this yet");
+      let r;
+      try { r = await timed(env.SCOUT.clip({ url, title, text, note }), 15000, 'Scout'); } catch (e) { return error(502, 'scout_error', e.message || 'Scout could not be reached'); }
+      if (!r || !r.ok) return error((r && r.status) || 502, (r && r.code) || 'scout_error', (r && r.error) || 'Scout could not add it');
+      return json({ ok: true, to: 'scout', id: r.id, url: r.url || null, book: r.book || null }, { status: 201 });
+    }
+    return error(400, 'bad_target', 'Send to paws or scout (Dogear tasks and notes use their own routes)');
   },
   // Rain chance per day for the next 6 days (the Home tab's weather), for the umbrella on outdoor
   // tasks in My tasks: { days: [{ date, rain, text }] }.
