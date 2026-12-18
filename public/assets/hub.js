@@ -333,6 +333,116 @@ function askBar(getHome) {
 // ======================================================================
 const feedsState = { rowH: 90, subs: null, lists: new Map(), byId: new Map(), scroll: new Map(), counts: {}, countsLoading: {} };
 const EDGE = 28; // px from the left edge where a swipe means back (phone)
+// Shown when every article is read (Adrian: a random funny line instead of "All caught up"). One pick
+// per page load, so redraws don't keep changing it.
+const CAUGHT_UP = [
+  "You've read the whole internet. Congratulations, it's yours now.",
+  "Nothing left. The internet is buffering more for you.",
+  "All read. The news will have to try harder.",
+  "You beat the feed. The feed demands a rematch tomorrow.",
+  "Zero unread. Somewhere, an editor is panicking.",
+  "The well is dry. Go drink some actual water.",
+  "That's all, folks. The writers are on a tea break.",
+  "You've reached the end. There is no secret level.",
+  "All clear. Even the typos have been read.",
+  "Nothing new. The world is briefly behaving itself.",
+  "Inbox zero's cooler cousin: feed zero.",
+  "You read everything. Your attention span sends its thanks.",
+  "The feed is empty. Touch some grass, it's free.",
+  "No more articles. The robots are writing more as we speak.",
+  "Done. You are now the most informed person in the room.",
+  "All caught up. Time to pretend you were working.",
+  "Nothing to see here. Literally.",
+  "Every headline has been headlined.",
+  "You've out-read the publishers. Impressive and slightly worrying.",
+  "Empty. Like a fridge on a Sunday night.",
+  "The presses have stopped. Go put the kettle on.",
+  "You finished the internet. Please return it in good condition.",
+  "All read. The scroll wheel needs a holiday.",
+  "No news is good news. Allegedly.",
+  "Feed cleared. Achievement unlocked: Well Informed.",
+  "That's the lot. Come back when the world has done something.",
+  "Nothing new under the sun. Or the RSS.",
+  "All done. Your thumb has earned a rest.",
+  "The feed is spotless. You could eat off it.",
+  "You've read it all. Even the comments, probably.",
+  "Nothing left but crumbs and the occasional cookie banner.",
+  "Caught up. The news is now officially behind you.",
+  "All read. Somewhere, a journalist sheds a single tear.",
+  "Empty feed. The calm before the next hot take.",
+  "That's everything. The internet will refill in 3, 2, 1...",
+  "No unread. Your future self says thanks.",
+  "All gone. Like biscuits near a dog.",
+  "You win. The feed taps out.",
+  "Done reading. Maybe go read a book? We won't tell.",
+  "The feed has nothing left to say. Rare, for the internet.",
+  "All quiet on the RSS front.",
+  "You've hit the bottom. It's nicer down here than expected.",
+  "All read. The headlines have run out of exclamation marks.",
+  "Feed empty. Go and pat a dog.",
+  "No more news. Enjoy the peace while it lasts.",
+  "You've reached the edge of the known internet.",
+  "Everything read. Even the bits you skimmed. We saw.",
+  "All clear. The algorithm is confused you have free time.",
+  "Nothing new. Have you tried refreshing your coffee?",
+  "Finished. You're now 100% up to date and 0% behind.",
+  "Feed: conquered. Kingdom: yours.",
+  "All caught up. The news cycle is catching its breath.",
+  "That's all there is. There isn't any more.",
+  "No unread items. Please enjoy this complimentary silence.",
+  "You read so fast the internet can't keep up.",
+  "The feed is empty. The dog would like a walk now.",
+  "All done. Stretch. Blink. Hydrate.",
+  "Nothing left to read. Time to write something?",
+  "All articles accounted for. Carry on.",
+  "The feed is fresh out. New stock arriving shortly.",
+  "You've read everything worth reading, and some things that weren't.",
+  "Empty. Even the clickbait gave up.",
+  "All caught up. You're basically a news anchor now.",
+  "Nothing new. The world must be taking a nap.",
+  "Feed empty. Your eyes may now leave the screen.",
+  "Done and dusted. Mostly dusted.",
+  "No more articles. The servers are sweating to make more.",
+  "That's it. You've seen every hot take there is today.",
+  "All read. Treat yourself to something with sprinkles.",
+  "The feed is clean. Marie Kondo would be proud.",
+  "Nothing unread. Not a single sausage.",
+  "All caught up. Smug face permitted.",
+  "You're at the end of the internet. Mind the gap.",
+  "No new posts. The bloggers are all at brunch.",
+  "Feed complete. Please collect your gold star at the front desk.",
+  "All read. Go stare out a window like it's 1995.",
+  "Nothing new. Even the tech news has run out of phones.",
+  "Empty feed, full brain.",
+  "You've read everything. The internet is now slightly emptier.",
+  "All done. Nap recommended, but not required.",
+  "No unread. The feed is having a quiet one.",
+  "That's all the news that's fit to read.",
+  "You're up to date. Time travel no longer needed.",
+  "Done. The articles have been read and are resting comfortably.",
+  "The feed has been licked clean.",
+  "Nothing left. Not even a rumour.",
+  "All read. Somewhere a dog wags in approval.",
+  "No more stories. Make one of your own today.",
+  "All caught up. The world can't surprise you now. Probably.",
+  "Fully read. Fully fed.",
+  "Empty. The words will be back after this short break.",
+  "That's the end of the scroll. Please exit to the left.",
+  "Nothing left to read. Even the weather is old news.",
+  "All done. You've earned a biscuit. Maybe two.",
+  "The feed is resting. Do not disturb.",
+  "You read it all before it went cold.",
+  "No unread. The internet owes you nothing.",
+  "All caught up. Go and do something wonderful.",
+  "The end. Fin. Finito. Pau.",
+  "Feed finished. You may now return to your regularly scheduled life."
+];
+let caughtUpPick = null;
+function caughtUp() {
+  if (caughtUpPick == null) caughtUpPick = CAUGHT_UP[Math.floor(Math.random() * CAUGHT_UP.length)];
+  return caughtUpPick;
+}
+
 const STREAM_NAME = (s) => {
   if (s === 'all') return 'All unread';
   if (s === 'today') return 'Today';
@@ -581,7 +691,7 @@ export function mountFeeds(el, rest = '') {
       <button type="button" class="icon-btn fd-sort" data-act="fd-sort" aria-label="${sortLabel()}" title="${sortLabel()}" data-old="${oldest()}">${ICON.sort}</button>
       <button type="button" class="icon-btn" data-act="fd-markall" aria-label="Mark all as read" title="Mark all as read (A)">${ICON.checkAll}</button>
       <button type="button" class="icon-btn" data-act="fd-listmenu" aria-label="More">${ICONS.dots}</button></div>
-      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : L.items.length ? L.items.map(rowHtml).join('') + (L.more ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : `<div class="fd-empty"><p>🎉</p><p>${unreadOnly() ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>`;
+      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : L.items.length ? L.items.map(rowHtml).join('') + (L.more ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : `<div class="fd-empty"><p>${unreadOnly() ? esc(caughtUp()) : 'Nothing here yet.'}</p></div>`}</div>`;
     const on = articleId && $(`.fd-row[data-id="${articleId}"]`, listEl);
     sizeRest();
     if (on) { on.classList.add('on'); if (!PHONE()) on.scrollIntoView({ block: 'nearest' }); }
@@ -636,7 +746,7 @@ export function mountFeeds(el, rest = '') {
         <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button>${homeCirc()}</div>
       <div class="fd-ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="fd-ptr-bg" cx="12" cy="12" r="9"/><circle class="fd-ptr-arc" cx="12" cy="12" r="9" pathLength="100"/></svg></div>
       <div class="fd-psearch"${searchOpen ? '' : ' hidden'}><input type="search" placeholder="Search these articles" value="${esc(query)}" aria-label="Search these articles"></div>
-      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty"><p>🎉</p><p>${show === 'unread' ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>
+      <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty"><p>${show === 'unread' ? esc(caughtUp()) : 'Nothing here yet.'}</p></div>`}</div>
       <div class="fd-ptools"><button type="button" class="fd-circ fd-float" data-act="fd-markall" aria-label="Mark all as read">${ICON.check}</button>
         <div class="fd-seg fd-float" role="group" aria-label="Show">${[['starred', 'Starred', ICON.star], ['unread', 'Unread', ICON.dot], ['all', 'Everything', ICON.lines]].map(([v, l, ic]) => `<button type="button" data-act="fd-show" data-show="${v}" aria-label="${l}" aria-pressed="${show === v}"${show === v ? ' class="on"' : ''}>${ic}</button>`).join('')}</div></div>`;
     sizeRest();

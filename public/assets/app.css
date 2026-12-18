@@ -822,7 +822,6 @@ html[data-shell="ios"][data-fab="home"] :is(.fd-phead, .fd-rtop, .fd-src-head, .
 .fd-more-btn { margin: 12px auto; display: flex; }
 .fd-end { text-align: center; padding: 14px; }
 .fd-empty { text-align: center; padding: 48px 16px; color: var(--mini-muted); }
-.fd-empty p:first-child { font-size: 2rem; margin: 0; }
 .fd-on { color: #e0a100; }
 .fd-on svg { fill: #e0a100; }
 .fd-reader { display: flex; flex-direction: column; }
@@ -1134,3 +1133,5 @@ html[data-shell="ios"][data-home-inline="1"] .sh-head:not(:has(> :not(h1))) { di
 html[data-shell="ios"][data-home-inline="1"] .sh-head { min-height: 44px; }
 html[data-shell="ios"][data-home-inline="1"] :is(.tk-panel > .tk-quick:first-of-type, .sh-lists > li:first-child, .hw-only > :first-child) { margin-right: 56px; }
 html[data-shell="ios"][data-home-inline="1"] .sh-wrap { padding-top: 8px; }
+/* iPhone app Alerts: blank when there are no alerts (Adrian). */
+.hw-only .hw-empty { display: none; }
