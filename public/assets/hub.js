@@ -59,6 +59,26 @@ const WX = (code, day = true) => {
 const dayName = (iso) => { const d = new Date(`${iso}T12:00:00`); const t = new Date(); return d.toDateString() === t.toDateString() ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short' }); };
 const MEAL_DAY = (iso, today) => (iso === today ? 'Today' : dayName(iso));
 
+// ----- Trips (Satchel, through Kennel's summary) -----
+const tripClock = (iso) => new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+// The trip a day falls in (leave day up to the night before you're home), or null.
+export function awayOn(day, away) {
+  const d = /^\d{4}-\d{2}-\d{2}/.exec(String(day || ''));
+  return d ? (away || []).find((t) => d[0] >= t.start && d[0] < t.end) || null : null;
+}
+export function tripsHtml(t) {
+  if (!t || !t.trips || (!t.trips.length && !(t.soon || []).length)) return '';
+  const next = t.trips[0];
+  const when = next ? (next.now ? 'Now' : next.inDays === 1 ? 'Tomorrow' : `In ${next.inDays} days`) : '';
+  const soon = (t.soon || []).slice(0, 4).map((x) => {
+    const leave = x.leaveBy ? `<b class="hb-trip-leave${Date.parse(x.leaveBy) - Date.now() < 30 * 60e3 ? ' now' : ''}">Leave ${esc(tripClock(x.leaveBy))}</b>` : '';
+    return `<li><a href="${esc(x.url)}" target="_blank" rel="noopener"><span class="hb-tag">${esc(x.day === t.today ? tripClock(x.at) : `${dayName(x.day)} ${tripClock(x.at)}`)}</span> ${esc(x.title)}${x.place && x.place !== x.title ? ` <small class="muted">${esc(x.place)}</small>` : ''}</a>${leave}</li>`;
+  }).join('');
+  return `<section class="hb-card hb-trips"><h2><a href="${esc(t.url)}" target="_blank" rel="noopener">Trips</a></h2>
+    ${next ? `<a class="hb-trip-next" href="${esc(next.url)}" target="_blank" rel="noopener"><b>${esc(next.name)}</b><span class="hb-count">${esc(when)}</span>${next.items ? `<small class="muted">${next.packed}/${next.items} packed${next.nights ? ` · ${next.nights} night${next.nights === 1 ? '' : 's'}` : ''}</small>` : next.nights ? `<small class="muted">${next.nights} night${next.nights === 1 ? '' : 's'}</small>` : ''}</a>` : ''}
+    ${soon ? `<ul class="hb-list">${soon}</ul>` : ''}</section>`;
+}
+
 // ----- Departures (adrianlam.com's PTV board, through /api/v1/hub/departures) -----
 const DEP_MODE = { train: 'Train', tram: 'Tram', bus: 'Bus' };
 const depMin = (d) => Math.round((Date.parse(d.estimated || d.scheduled) - Date.now()) / 60000);
@@ -142,6 +162,8 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
     const minor = [...needs.values()].flat().filter((n) => n.level === 'minor');
     const meals = s.meals && s.meals.configured !== false && !s.meals.error ? s.meals : null;
     const parcels = s.parcels && s.parcels.configured !== false && !s.parcels.error ? s.parcels : null;
+    const trips = s.trips && s.trips.configured !== false && !s.trips.error ? s.trips : null;
+    const away = (trips && trips.away) || [];
     const up = s.uptime && s.uptime.configured !== false && !s.uptime.error ? s.uptime : null;
     const down = up && Array.isArray(up.sites) ? up.sites.filter((x) => x.up === false) : [];
     drawTop(d);
@@ -161,8 +183,9 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
           <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min}°</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
 </section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
         <section class="hb-card hb-deps"><h2>Departures</h2><div class="hb-deps-host">${departuresHtml(deps)}</div></section>
+        ${tripsHtml(trips)}
         ${meals ? `<section class="hb-card hb-meals"><h2><a href="#/shop">Meals</a></h2><ul class="hb-list">${meals.meals.length ? meals.meals.map((m) => `<li><span class="hb-tag">${esc(MEAL_DAY(m.day, meals.today))} ${esc(m.type)}</span> ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a>` : esc(m.title)}${m.totalMin ? ` <small class="muted">${m.totalMin} min</small>` : ''}</li>`).join('') : '<li class="muted">Nothing planned for the next few days.</li>'}</ul></section>` : ''}
-        ${parcels && parcels.parcels ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}<button type="button" class="hb-add" data-act="hb-parcel-add" aria-label="Add a parcel" title="Add a parcel">+</button></h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${p.url ? '</a>' : '</span>'}</li>`).join('') || `<li class="muted">${parcels.parcels.length ? 'Everything has arrived.' : 'Nothing on the way.'}</li>`}</ul></section>` : ''}
+        ${parcels && parcels.parcels ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}<button type="button" class="hb-add" data-act="hb-parcel-add" aria-label="Add a parcel" title="Add a parcel">+</button></h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${awayOn(p.eta, away) ? `<small class="hb-away">Arrives while you're away (${esc(awayOn(p.eta, away).name)}): hold it or redirect</small>` : ''}${p.url ? '</a>' : '</span>'}</li>`).join('') || `<li class="muted">${parcels.parcels.length ? 'Everything has arrived.' : 'Nothing on the way.'}</li>`}</ul></section>` : ''}
         ${down.length ? `<section class="hb-card hb-down"><h2>Down</h2><ul class="hb-list">${down.map((x) => `<li>🔴 ${esc(x.host || x.name || '')}</li>`).join('')}</ul></section>` : ''}
       </div>
       <p class="muted tiny hb-updated">Updated ${relTime(Date.parse(d.updated) || Date.now())} · <button type="button" class="linkish" data-act="hb-refresh">Refresh</button></p>`;

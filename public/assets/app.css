@@ -1141,3 +1141,12 @@ html[data-shell="ios"][data-home-inline="1"] :is(.tk-panel > .tk-quick:first-of-
 html[data-shell="ios"][data-home-inline="1"] .sh-wrap { padding-top: 8px; }
 /* iPhone app Alerts: blank when there are no alerts (Adrian). */
 .hw-only .hw-empty { display: none; }
+/* Trips card (Satchel) */
+.hb-trip-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; text-decoration: none; color: inherit; padding: 2px 0 6px; }
+.hb-trip-next b { font-size: 16px; }
+.hb-trip-next small { flex-basis: 100%; }
+.hb-trips .hb-list li { display: flex; align-items: baseline; gap: 8px; }
+.hb-trips .hb-list li a { flex: 1; min-width: 0; }
+.hb-trip-leave { white-space: nowrap; font-size: 12px; color: var(--mini-muted, #5b6270); }
+.hb-trip-leave.now { color: #b42318; }
+.hb-away { display: block; color: #b45309; font-size: 12px; }
