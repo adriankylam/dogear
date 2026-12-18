@@ -1,4 +1,4 @@
-// Dogear's Home, Feeds and Shopping tabs: the owner's dashboard, Paws feeds and Chow's
+// Dogear's Home, Feeds and Shopping tabs: the owner's dashboard, Paws feeds and Satchel's
 // shopping lists, read over service bindings (nothing here goes over the internet except
 // the weather and feed pictures). Only the owner reaches these routes: they are not in
 // worker.js MEMBER_PATHS, so invited people get 403 owner_only.
@@ -378,13 +378,13 @@ export const hubRoutes = {
 };
 
 async function chow(env, fn, status = 200) {
-  if (!env.CHOW) return notSetUp('Chow', 'add the CHOW service binding');
+  if (!env.CHOW) return notSetUp('Satchel', 'add the CHOW service binding');
   let r;
-  try { r = await timed(fn(env.CHOW), 9000, 'Chow'); }
-  catch (e) { console.error('chow rpc', e && e.message); return error(502, 'chow_unreachable', 'Chow could not be reached'); }
+  try { r = await timed(fn(env.CHOW), 9000, 'Satchel'); }
+  catch (e) { console.error('chow rpc', e && e.message); return error(502, 'chow_unreachable', 'Satchel could not be reached'); }
   if (!r || !r.ok) {
     const st = r && Number.isInteger(r.status) && r.status >= 400 && r.status < 600 ? r.status : 502;
-    return error(st, (r && r.code) || 'chow_error', (r && r.error) || 'Chow could not do that');
+    return error(st, (r && r.code) || 'chow_error', (r && r.error) || 'Satchel could not do that');
   }
   const { ok, ...rest } = r;
   return json(rest, { status });

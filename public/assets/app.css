@@ -1099,3 +1099,6 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .bk-detail textarea { width: 100%; }
 .bk-detail .spacer { flex: 1; }
 .bk-page .linkish, .bk-dialog .linkish { font: inherit; color: var(--mini-accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+
+/* iPhone Alerts tab: alerts only (no Send/Apps/Devices/Settings tabs). */
+.hw-only .hw-tabs { display: none; }

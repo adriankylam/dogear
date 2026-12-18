@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The app's tabs. For the owner: My tasks, Alerts (Howl), Feeds (Paws), Shopping (Chow's lists)
+/// The app's tabs. For the owner: My tasks, Alerts (Howl), Feeds (Paws), Shopping (Satchel's lists)
 /// and Notes. Home (the dashboard) is not a tab: a floating house button at the top of the screen
 /// opens it as a sheet (HomeButton). The Inbox is a row at the top of My tasks. People invited to a
 /// shared space get My tasks, Inbox and Notes (Home, Feeds and Shopping are the owner's own).

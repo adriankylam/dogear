@@ -91,8 +91,8 @@ export function fakeKennel(dogearItems = () => []) {
     async summary() {
       return {
         paws: { configured: true, unread: 11, latest: dogearItems() },
-        meals: { configured: true, today: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date()), household: 'Home', url: 'https://chow.adrianlam.com/#/plan', meals: [
-          { day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date()), type: 'dinner', title: 'Lemon garlic chicken traybake', url: 'https://chow.adrianlam.com/#/r/lemon', totalMin: 45 },
+        meals: { configured: true, today: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date()), household: 'Home', url: 'https://satchel.adrianlam.com/#/plan', meals: [
+          { day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date()), type: 'dinner', title: 'Lemon garlic chicken traybake', url: 'https://satchel.adrianlam.com/#/r/lemon', totalMin: 45 },
           { day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date(Date.now() + 86400e3)), type: 'dinner', title: 'Slow cooker beef ragu', url: null, totalMin: 240 },
         ] },
         parcels: { configured: true, arriving: 2, today: 1, parcels: [{ id: 'p1', name: 'Keyboard', carrier: 'AusPost', status: 'out_for_delivery', label: 'Out for delivery', eta: 'Today' }, { id: 'p2', name: 'Books', carrier: 'DHL', status: 'in_transit', label: 'In transit', eta: 'Tue' }] },
@@ -115,7 +115,7 @@ export function fakeChow() {
   const lists = [{ id: 'L1', name: 'Groceries', household: 'Home' }, { id: 'L2', name: 'Hardware', household: 'Home' }];
   return {
     async lists() { return { ok: true, lists: lists.map((l) => ({ ...l, open: l.id === 'L1' ? items.filter((i) => !i.checked).length : 0, rev })) }; },
-    async list(id) { const l = lists.find((x) => x.id === id); return l ? { ok: true, list: { id, name: l.name, rev, url: `https://chow.adrianlam.com/#/lists/${id}`, recipes: id === 'L1' ? ['Lemon garlic chicken traybake'] : [] }, aisles: ['Produce', 'Meat', 'Dairy', 'Bakery'], items: id === 'L1' ? items : [] } : { ok: false, status: 404, code: 'not_found', error: 'No such list' }; },
+    async list(id) { const l = lists.find((x) => x.id === id); return l ? { ok: true, list: { id, name: l.name, rev, url: `https://satchel.adrianlam.com/#/lists/${id}`, recipes: id === 'L1' ? ['Lemon garlic chicken traybake'] : [] }, aisles: ['Produce', 'Meat', 'Dairy', 'Bakery'], items: id === 'L1' ? items : [] } : { ok: false, status: 404, code: 'not_found', error: 'No such list' }; },
     async rev() { return { ok: true, rev }; },
     async add(id, text) { items.push({ id: `n${items.length}`, text, note: '', checked: false, aisle: null }); rev++; return this.list(id); },
     async tick(id, checked) { const i = items.find((x) => x.id === id); if (i) i.checked = checked; rev++; return { ok: true, id, checked }; },
