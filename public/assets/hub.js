@@ -652,18 +652,25 @@ export function mountFeeds(el, rest = '') {
   // Room kept below the loaded articles for the unread ones not loaded yet, so the scroll bar
   // is sized for the whole list from the start instead of shrinking each time more load.
   // Sized from the unread count taken when the list first loaded (reading doesn't shrink it).
-  const restHtml = (L) => {
+  // Capped at about 30 screens: on iPhone a much taller list shrinks the scroll indicator to
+  // nothing (Adrian, 18 Dec: "Feeds scrollbar has disappeared").
+  const restPx = (L) => {
     const left = Math.min((L.expected || 0) - L.items.length, 5000);
-    return left > 0 ? `<div class="fd-rest" aria-hidden="true" style="height:${Math.round(left * feedsState.rowH)}px"></div>` : '';
+    const cap = 30 * (listEl.clientHeight || window.innerHeight || 800);
+    return left > 0 ? Math.round(Math.min(left * feedsState.rowH, cap)) : 0;
+  };
+  const restHtml = (L) => {
+    const px = restPx(L);
+    return px > 0 ? `<div class="fd-rest" aria-hidden="true" style="height:${px}px"></div>` : '';
   };
   function sizeRest() {
     const rest = $('.fd-rest', listEl);
-    const rows = listEl.querySelectorAll('.fd-row');
+    const rows = listEl.querySelectorAll('.fd-row, .fd-prow');
     if (!rest || !rows.length || !rows[0].offsetHeight) return;
     const L = items();
     const top = rows[0].getBoundingClientRect().top;
     feedsState.rowH = (rows[rows.length - 1].getBoundingClientRect().bottom - top) / rows.length;
-    rest.style.height = `${Math.round(Math.min(L.expected - L.items.length, 5000) * feedsState.rowH)}px`;
+    rest.style.height = `${restPx(L)}px`;
   }
   // More articles load by themselves as you near the end of the list (no Load more button).
   let loadingMore = false;
