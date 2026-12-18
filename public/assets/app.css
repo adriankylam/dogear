@@ -762,7 +762,7 @@ html[data-shell="ios"][data-fab="home"] :is(.fd-phead, .fd-rtop, .fd-src-head, .
 .hb-need a, .hb-need span { color: var(--mini-text); text-decoration: none; }
 .hb-need[data-level="bad"] b, .hb-need[data-level="security"] b { color: #d14343; }
 .hb-minor { margin: 8px 0 0; }
-.hb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.hb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px; align-items: start; }
 .hb-grid .hb-card { margin: 0; }
 .hb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .hb-list a { color: var(--mini-text); text-decoration: none; display: grid; gap: 1px; }
@@ -1154,3 +1154,6 @@ html[data-shell="ios"][data-home-inline="1"] .sh-wrap { padding-top: 8px; }
    The list-name row (Open in Satchel; back to all lists = left-edge swipe) is hidden in the app. */
 html[data-shell="ios"][data-home-inline="1"] .sh-wrap > .sh-head:has(+ .sh-add) { display: none; }
 html[data-shell="ios"][data-home-inline="1"] .sh-wrap > .sh-add { margin-right: 56px; }
+/* Home: long words or lines (briefing, alerts) wrap inside their card instead of widening the page (Adrian 18 Dec). */
+.hb-card { overflow-wrap: anywhere; }
+.hb-grid > * { min-width: 0; }
