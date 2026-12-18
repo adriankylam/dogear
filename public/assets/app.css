@@ -1042,3 +1042,5 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .hb-dep-dis { display: block; padding: 6px 0; border-top: 1px solid var(--mini-line); font-size: 13px; color: inherit; text-decoration: none; }
 .hb-dep-dis b { color: var(--warn); }
 .hb-dep-dis.planned b { color: var(--mini-muted); }
+/* iPhone Alerts tab: alerts only (no Send/Apps/Devices/Settings tabs). */
+.hw-only .hw-tabs { display: none; }

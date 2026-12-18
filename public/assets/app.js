@@ -1233,13 +1233,15 @@ const howlRequest = (method, path, body) => api(method, `/api/v1/alerts${path}`,
 function showAlerts(hash) {
   closeCurrent();
   const m = /^\/alerts(?:\/(send|apps|devices|settings))?/.exec(hash) || [];
-  main.innerHTML = `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs">${IN_APP ? '<a class="de-crumb" href="#/home">🏠 Home</a><span class="de-crumb-sep">/</span>' : ''}<span class="de-crumb">🔔 Alerts</span></nav></div><div class="hw-host"></div>`;
+  // iPhone Alerts tab: just the alerts (Adrian, 18 Dec): no page bar, no Send/Apps/Devices/Settings tabs.
+  main.innerHTML = IN_APP ? '<div class="hw-host hw-only"></div>'
+    : `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb">🔔 Alerts</span></nav></div><div class="hw-host"></div>`;
   const view = mountAlerts($('.hw-host', main), {
     request: howlRequest,
     image: (att) => `/api/v1/alerts/i/${att}`,
     logo: (name) => `/api/v1/alerts/logo/${name}`,
     sound: () => null,
-    tab: m[1] || 'alerts',
+    tab: IN_APP ? 'alerts' : m[1] || 'alerts',
     deviceName: IN_APP ? 'iPhone' : 'Dogear',
     confirm: (text) => confirmDialog('Howl', text, { ok: 'OK' }),
     prompt: (text, value) => promptDialog(text, { value }),
