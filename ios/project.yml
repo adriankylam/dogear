@@ -42,10 +42,11 @@ targets:
       path: Dogear/Dogear.entitlements
       properties:
         keychain-access-groups: ["$(AppIdentifierPrefix)com.adrianlam.dogear.shared"]
-        # Howl alerts: Apple push, and Time Sensitive for high and emergency alerts (no
-        # approval needed). Critical Alerts would need Apple's approval first.
+        # Howl alerts: Apple push, Time Sensitive for high alerts, and Critical Alerts for
+        # emergency ones (Apple granted it to this App ID; Howl sends them when HOWL_CRITICAL=1).
         aps-environment: production
         com.apple.developer.usernotifications.time-sensitive: true
+        com.apple.developer.usernotifications.critical-alerts: true
         # Howl alerts look like Pushover's (the sending app's icon, Dogear small in its corner).
         com.apple.developer.usernotifications.communication: true
     info:

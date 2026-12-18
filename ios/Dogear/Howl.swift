@@ -40,8 +40,19 @@ enum Howl {
         UNUserNotificationCenter.current().setNotificationCategories(categories)
         let center = UNUserNotificationCenter.current()
         var settings = await center.notificationSettings()
+        // Critical Alerts (Apple granted the entitlement): emergency Howl alerts ring through
+        // silent mode and Focus. iOS asks about them in a prompt of its own, so phones that
+        // already allowed notifications are asked once more, one time only.
+        let opts: UNAuthorizationOptions = [.alert, .sound, .badge, .criticalAlert]
         if settings.authorizationStatus == .notDetermined {
-            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+            _ = try? await center.requestAuthorization(options: opts)
+            UserDefaults.standard.set(true, forKey: "howl.criticalAsked")
+            settings = await center.notificationSettings()
+        } else if settings.authorizationStatus == .authorized,
+                  settings.criticalAlertSetting != .enabled,
+                  !UserDefaults.standard.bool(forKey: "howl.criticalAsked") {
+            UserDefaults.standard.set(true, forKey: "howl.criticalAsked")
+            _ = try? await center.requestAuthorization(options: opts)
             settings = await center.notificationSettings()
         }
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
