@@ -76,10 +76,12 @@ export function departuresHtml(b) {
       const away = d.away_m != null ? `${d.away_m < 1000 ? `${Math.round(d.away_m / 50) * 50} m` : `${(d.away_m / 1000).toFixed(1)} km`} away` : '';
       const meta = [d.platform ? `plat ${d.platform}` : '', late > 1 ? `${late} late` : late < -1 ? `${-late} early` : '', away].filter(Boolean).join(' · ');
       return `<div class="hb-dep${d.disruption ? ' dis' : ''}"><b class="hb-dep-line">${s.mode === 'train' ? '' : esc(d.line || '')}</b><span class="hb-dep-dest">${esc(d.destination || '')}</span><small class="muted">${esc(meta)}</small><b class="hb-dep-when${d.estimated ? ' live' : ''}" data-dep="${esc(at)}" title="${d.estimated ? 'Live' : 'Timetable'} · ${esc(depClock(at))}">${esc(depWhen(at))}</b></div>`;
-    }).join('') : '<p class="muted small">No departures soon.</p>';
-    return `<div class="hb-dep-stop"><p class="hb-dep-h"><span class="hb-dep-mode m-${esc(s.mode)}">${esc(DEP_MODE[s.mode] || s.mode)}</span> ${esc(s.name || 'Stop')}${s.toward ? ` <span class="muted">· to ${esc(s.toward === 'city' ? 'City' : s.toward)}</span>` : ''}</p>${rows}</div>`;
+    }).join('') : `<p class="muted small">${s.arrivals ? 'No arrivals soon.' : 'No departures soon.'}</p>`;
+    // An arrivals stop (departures.js on adrianlam.com): trains coming from the city.
+    const where = s.arrivals ? `arrivals from ${s.arrivals === 'city' ? 'City' : s.arrivals}` : s.toward ? `to ${s.toward === 'city' ? 'City' : s.toward}` : '';
+    return `<div class="hb-dep-stop"><p class="hb-dep-h"><span class="hb-dep-mode m-${esc(s.mode)}">${esc(DEP_MODE[s.mode] || s.mode)}</span> ${esc(s.name || 'Stop')}${where ? ` <span class="muted">· ${esc(where)}</span>` : ''}</p>${rows}</div>`;
   }).join('');
-  const dis = (b.disruptions || []).map((d) => `${d.url ? `<a class="hb-dep-dis${d.planned ? ' planned' : ''}" href="${esc(d.url)}" target="_blank" rel="noopener">` : `<div class="hb-dep-dis${d.planned ? ' planned' : ''}">`}<b>${esc((d.lines || []).join(', ') || 'PTV')}</b> ${d.planned ? `Planned${d.from ? ` ${esc(depClock(d.from))}` : ''}: ` : ''}${esc(d.title)}${d.url ? '</a>' : '</div>'}`).join('');
+  const dis = (b.disruptions || []).map((d) => `${d.url ? `<a class="hb-dep-dis${d.planned ? ' planned' : ''}" href="${esc(d.url)}" target="_blank" rel="noopener">` : `<div class="hb-dep-dis${d.planned ? ' planned' : ''}">`}<b>${esc((d.lines || []).join(', ') || 'All lines')}</b> ${d.planned ? `Planned${d.from ? ` ${esc(depClock(d.from))}` : ''}: ` : ''}${esc(d.title)}${d.url ? '</a>' : '</div>'}`).join('');
   return `${stops}${dis ? `<p class="hb-dep-h">Disruptions</p>${dis}` : ''}<p class="muted tiny">${b.stale ? 'Not live right now · ' : ''}Stops are set in Settings on adrianlam.com.</p>`;
 }
 
