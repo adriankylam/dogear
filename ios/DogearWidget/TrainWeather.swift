@@ -33,12 +33,21 @@ struct WidgetWeather: Decodable {
     let max: Int?
     let min: Int?
     let rain: Int?
+    /// Rain likely in the next 3 hours (server decides). Nil from older servers.
+    var rainSoon: Bool? = nil
+}
+
+/// The homepage's uptime dot: Kennel's checked sites and how many are down.
+struct WidgetSites: Decodable {
+    let total: Int
+    let down: Int
 }
 
 struct TrainWeatherData: Decodable {
     let train: TrainBoard?
     /// Trains home (from the city), with the time each reaches the station. Nil from older servers.
     var back: TrainBoard? = nil
+    var sites: WidgetSites? = nil
     let weather: WidgetWeather?
 
     static func decode(_ data: Data) throws -> TrainWeatherData {
@@ -121,7 +130,8 @@ struct TrainWeatherProvider: TimelineProvider {
                 TrainDeparture(at: now.addingTimeInterval(27 * 60), live: true, late: 1, cancelled: false, platform: "2", destination: "Hurstbridge"),
                 TrainDeparture(at: now.addingTimeInterval(45 * 60), live: false, late: 0, cancelled: false, platform: "2", destination: "Hurstbridge"),
             ], stale: false, error: nil, disruption: nil),
-            weather: WidgetWeather(place: "Fairfield", temp: 22, code: 2, text: "Partly cloudy", day: true, max: 27, min: 14, rain: 20))
+            weather: WidgetWeather(place: "Fairfield", temp: 22, code: 2, text: "Partly cloudy", day: true, max: 27, min: 14, rain: 20, rainSoon: true),
+            sites: WidgetSites(total: 12, down: 0))
     }()
 
     func placeholder(in context: Context) -> TrainWeatherEntry {
@@ -228,10 +238,15 @@ struct TrainWeatherView: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 3) {
                 Image(systemName: "arrow.right")
-                Text(heading.ifEmpty("To the city")).lineLimit(1).minimumScaleFactor(0.7)
+                Text(train?.toward.map { "To \($0)" } ?? "To the city").lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 2)
-                Image(systemName: symbol).symbolRenderingMode(.multicolor).font(.caption)
+                Image(systemName: symbol).symbolRenderingMode(.multicolor).font(.caption2)
                 Text(temp).font(.caption.weight(.bold)).foregroundStyle(.primary).widgetAccentable()
+                if let hi = weather?.max { Text("/\(hi)°").font(.system(size: 10, weight: .semibold)) }
+                if weather?.rainSoon == true {
+                    Image(systemName: "umbrella.fill").font(.system(size: 9)).foregroundStyle(.blue)
+                        .accessibilityLabel("Rain soon")
+                }
             }
             .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
             smallRows(entry.upcoming, empty: problemText)
@@ -239,6 +254,8 @@ struct TrainWeatherView: View {
             HStack(spacing: 3) {
                 Image(systemName: "arrow.left")
                 Text(backHeading).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 2)
+                sitesDot
             }
             .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
             smallRows(entry.upcomingBack, empty: entry.data?.back?.error ?? "No trains home soon")
@@ -246,9 +263,20 @@ struct TrainWeatherView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
+    /// The homepage's uptime dot: quiet green when every site is up, red with a count when not.
+    @ViewBuilder private var sitesDot: some View {
+        if let s = entry.data?.sites, s.total > 0 {
+            HStack(spacing: 2) {
+                Circle().fill(s.down > 0 ? Color.red : Color.green.opacity(0.7)).frame(width: 6, height: 6)
+                if s.down > 0 { Text("\(s.down)").font(.system(size: 9, weight: .bold)).foregroundStyle(.red) }
+            }
+            .accessibilityLabel(s.down > 0 ? "\(s.down) of \(s.total) sites down" : "All sites up")
+        }
+    }
+
     private var backHeading: String {
         guard let stop = entry.data?.back?.stop else { return "Trains home" }
-        return "City to \(stop)"
+        return "To \(stop)"
     }
 
     @ViewBuilder private func smallRows(_ list: [TrainDeparture], empty: String) -> some View {

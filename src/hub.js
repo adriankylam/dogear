@@ -163,7 +163,7 @@ export function shareUrl(v) {
 
 // The widget's answer: the first train stop that heads to the city (the board's default stop),
 // its next few trains still to come, the first disruption on that line, and the weather now.
-export function widgetData(board, wx, now = Date.now()) {
+export function widgetData(board, wx, now = Date.now(), uptime = null) {
   const out = { updated: new Date(now).toISOString(), train: null, weather: null };
   if (board && !board.error) {
     const stops = board.stops || [];
@@ -194,6 +194,13 @@ export function widgetData(board, wx, now = Date.now()) {
   if (wx && wx.now) {
     out.weather = { place: wx.place || 'Fairfield', temp: wx.now.temp, feels: wx.now.feels, code: wx.now.code, text: wx.now.text, day: wx.now.day, max: wx.today ? wx.today.max : null, min: wx.today ? wx.today.min : null, rain: wx.today ? wx.today.rain : null,
       hours: (wx.hours || []).slice(0, 4).map((h) => ({ at: h.at, temp: h.temp, code: h.code, rain: h.rain, day: h.day })) };
+    // A quiet umbrella on the widget: rain likely (50%+ or a rain/storm code) in the next 3 hours.
+    out.weather.rainSoon = (wx.hours || []).slice(0, 3).some((h) => (h.rain != null && h.rain >= 50) || (h.code >= 51 && h.code <= 99 && !(h.code >= 71 && h.code <= 77)));
+  }
+  // The homepage's uptime dot: how many of Kennel's checked sites are down right now.
+  if (uptime && !uptime.error && Array.isArray(uptime.sites)) {
+    const sites = uptime.sites;
+    out.sites = { total: sites.length, down: sites.filter((x) => x.down || x.up === false).length };
   }
   return out;
 }
@@ -234,11 +241,12 @@ export const hubRoutes = {
   // The iPhone Home Screen widget: next trains from home toward the city and the weather now,
   // in one small answer (the widget asks every 15 minutes and counts down on its own between).
   'GET /api/v1/hub/widget': async (req, env) => {
-    const [board, wx] = await Promise.all([
+    const [board, wx, summary] = await Promise.all([
       env.DEPARTURES ? timed(env.DEPARTURES.board(), 9000, 'Departures').catch((e) => ({ error: e.message || 'Departures are not available right now' })) : { error: 'Departures are not connected yet' },
       weather().catch(() => null),
+      env.KENNEL ? timed(env.KENNEL.summary({}), 6000, 'Kennel').catch(() => null) : null,
     ]);
-    return json(widgetData(board, wx));
+    return json(widgetData(board, wx, Date.now(), summary && summary.uptime));
   },
   // The Share button on the iPhone: send a web page to Paws (Saved, read later) or Scout (a page
   // in its Inbox book). Body { to: 'paws' | 'scout', url, title?, text?, note? }. Owner only.
