@@ -90,7 +90,7 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             // The owner has the floating Home button: web screens leave room for it at the top right.
             // Feeds puts its own Home circle in its header (fabFeeds), so the floating one doesn't
             // cover the top of the Feeds scroll bar (Adrian, 18 Dec).
-            let fab = link.token.hasPrefix("dg1_") ? "document.documentElement.dataset.fab = 'home'; document.documentElement.dataset.fabFeeds = '1';" : "delete document.documentElement.dataset.fab;"
+            let fab = link.token.hasPrefix("dg1_") ? "document.documentElement.dataset.fab = 'home'; document.documentElement.dataset.fabFeeds = '1'; document.documentElement.dataset.homeInline = '1';" : "delete document.documentElement.dataset.fab;"
             webView.configuration.userContentController.removeAllUserScripts()
             installScripts(extra: fab)
             webView.load(URLRequest(url: Self.url(for: route)))

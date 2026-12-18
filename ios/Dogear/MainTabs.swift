@@ -204,11 +204,8 @@ struct MainTabs: View {
             }
         }
         // Notes has the house in its toolbar (its own buttons sit where this would float).
-        .overlay(alignment: .topTrailing) {
-            if isOwner, tabs.selected != .browse, tabs.selected != .feeds {
-                HomeButton().padding(.top, 4).padding(.trailing, 12)
-            }
-        }
+        // No floating Home button: My tasks, Alerts, Shopping and Feeds draw the same Home circle
+        // at the top right of the page (html[data-home-inline]); Notes has it in its toolbar.
         .sheet(isPresented: $tabs.showHome, onDismiss: { tabs.homeActive = false }) {
             HomeSheet()
                 .environmentObject(session)

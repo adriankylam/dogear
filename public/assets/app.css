@@ -1118,3 +1118,10 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
    so its headers need no room at the right and the scroll bar is no longer covered. */
 html[data-shell="ios"][data-fab-feeds="1"] :is(.fd-phead, .fd-rtop, .fd-src-head) { padding-right: 12px; }
 .fd-src-head .fd-home { margin-left: 4px; }
+/* iPhone app: the Home circle at the top right of My tasks, Alerts and Shopping, matching the
+   one in Feeds' header (same size, border and spot). */
+.de-home { display: none; }
+html[data-shell="ios"][data-home-inline="1"] .de-home:not([hidden]) { display: inline-grid; place-items: center; position: fixed; z-index: 40; top: calc(8px + env(safe-area-inset-top, 0px)); right: 12px; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 1px solid var(--mini-line); background: var(--mini-surface, var(--mini-bg)); color: var(--mini-text); cursor: pointer; }
+.de-home svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+html[data-shell="ios"][data-home-inline="1"] :is(.tk-head, .sh-head) { margin-right: 56px; min-height: 44px; }
+.hw-head { margin-bottom: 10px; padding-left: 18px; }

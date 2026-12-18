@@ -1245,7 +1245,7 @@ function showAlerts(hash) {
   closeCurrent();
   const m = /^\/alerts(?:\/(send|apps|devices|settings))?/.exec(hash) || [];
   // iPhone Alerts tab: just the alerts (Adrian, 18 Dec): no page bar, no Send/Apps/Devices/Settings tabs.
-  main.innerHTML = IN_APP ? '<div class="hw-host hw-only"></div>'
+  main.innerHTML = IN_APP ? '<header class="tk-head hw-head"><h1>🔔 Alerts</h1></header><div class="hw-host hw-only"></div>'
     : `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb">🔔 Alerts</span></nav></div><div class="hw-host"></div>`;
   const view = mountAlerts($('.hw-host', main), {
     request: howlRequest,
@@ -1369,8 +1369,23 @@ function route() {
   refreshAlertBadge();
   if (window.matchMedia('(max-width: 800px)').matches) closeSide();
   noteRoute();
+  placeHome(hash);
 }
 window.addEventListener('hashchange', route);
+
+// iPhone app (owner): one Home circle at the top right of My tasks, Alerts and Shopping, the same
+// size and spot as the one in Feeds' header (Adrian, 18 Dec: "consistent across the app").
+// Only app builds that set data-home-inline drop the floating native button.
+function placeHome(hash) {
+  if (document.documentElement.dataset.homeInline !== '1') return;
+  let b = document.getElementById('de-home');
+  if (!b) {
+    b = h('<button type="button" id="de-home" class="de-home" aria-label="Home"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9"/></svg></button>');
+    b.addEventListener('click', () => { try { window.webkit.messageHandlers.dogear.postMessage({ type: 'home' }); } catch { location.hash = '#/home'; } });
+    document.body.append(b);
+  }
+  b.hidden = !/^\/(tasks|alerts|shop)(\/|$)/.test(hash);
+}
 
 // Swipe back (swipeback.js). On the website, with nowhere to go back to, it goes up a level:
 // a page to its parent page (or Home), a task list to My tasks, an Alerts tab to Alerts.

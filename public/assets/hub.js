@@ -16,7 +16,7 @@ const pageBar = (title) => `<div class="de-pagebar hb-pagebar"><button type="but
 
 // iPhone app (owner): Feeds has its own Home circle instead of the floating one, which covered
 // the top of the scroll bar. Shown only by app builds that hide the floating button (fabFeeds).
-const homeCirc = () => (document.documentElement.dataset.fabFeeds === '1'
+const homeCirc = () => (document.documentElement.dataset.fabFeeds === '1' || document.documentElement.dataset.homeInline === '1'
   ? `<button type="button" class="fd-circ fd-home" data-act="fd-home" aria-label="Home">${ICON.home}</button>` : '');
 const ICON = {
   feeds: '<svg viewBox="0 0 24 24"><path d="M5 5a14 14 0 0 1 14 14M5 10.5a8.5 8.5 0 0 1 8.5 8.5"/><circle cx="6" cy="18" r="1.4"/></svg>',
