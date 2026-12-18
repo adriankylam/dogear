@@ -67,13 +67,37 @@ export function departuresHtml(b) {
     const rows = s.error ? `<p class="muted small">${esc(s.error)}</p>` : list.length ? list.map((d) => {
       const late = d.estimated && d.scheduled ? Math.round((Date.parse(d.estimated) - Date.parse(d.scheduled)) / 60000) : 0;
       const at = d.estimated || d.scheduled;
-      const meta = [d.platform ? `plat ${d.platform}` : '', late > 1 ? `${late} late` : ''].filter(Boolean).join(' · ');
+      if (d.cancelled) return `<div class="hb-dep cancelled"><b class="hb-dep-line">${s.mode === 'train' ? '' : esc(d.line || '')}</b><span class="hb-dep-dest">${esc(d.destination || '')}</span><small class="muted">${esc(depClock(d.scheduled))}</small><b class="hb-dep-when bad">Cancelled</b></div>`;
+      const away = d.away_m != null ? `${d.away_m < 1000 ? `${Math.round(d.away_m / 50) * 50} m` : `${(d.away_m / 1000).toFixed(1)} km`} away` : '';
+      const meta = [d.platform ? `plat ${d.platform}` : '', late > 1 ? `${late} late` : late < -1 ? `${-late} early` : '', away].filter(Boolean).join(' · ');
       return `<div class="hb-dep${d.disruption ? ' dis' : ''}"><b class="hb-dep-line">${s.mode === 'train' ? '' : esc(d.line || '')}</b><span class="hb-dep-dest">${esc(d.destination || '')}</span><small class="muted">${esc(meta)}</small><b class="hb-dep-when${d.estimated ? ' live' : ''}" data-dep="${esc(at)}" title="${d.estimated ? 'Live' : 'Timetable'} · ${esc(depClock(at))}">${esc(depWhen(at))}</b></div>`;
     }).join('') : '<p class="muted small">No departures soon.</p>';
     return `<div class="hb-dep-stop"><p class="hb-dep-h"><span class="hb-dep-mode m-${esc(s.mode)}">${esc(DEP_MODE[s.mode] || s.mode)}</span> ${esc(s.name || 'Stop')}${s.toward ? ` <span class="muted">· to ${esc(s.toward === 'city' ? 'City' : s.toward)}</span>` : ''}</p>${rows}</div>`;
   }).join('');
   const dis = (b.disruptions || []).map((d) => `${d.url ? `<a class="hb-dep-dis${d.planned ? ' planned' : ''}" href="${esc(d.url)}" target="_blank" rel="noopener">` : `<div class="hb-dep-dis${d.planned ? ' planned' : ''}">`}<b>${esc((d.lines || []).join(', ') || 'PTV')}</b> ${d.planned ? `Planned${d.from ? ` ${esc(depClock(d.from))}` : ''}: ` : ''}${esc(d.title)}${d.url ? '</a>' : '</div>'}`).join('');
   return `${stops}${dis ? `<p class="hb-dep-h">Disruptions</p>${dis}` : ''}<p class="muted tiny">${b.stale ? 'Not live right now · ' : ''}Data: Public Transport Victoria (CC BY 4.0). Stops are set in Settings on adrianlam.com.</p>`;
+}
+
+// ----- Heads-up banner and the air/UV/fire line (adrianlam.com's headsUp() and local()) -----
+const HEADS_KIND = { warning: 'Warning', incident: 'Nearby', fire: 'Fire', air: 'Air' };
+export function headsHtml(h) {
+  const items = (h && h.heads && h.heads.items) || [];
+  if (!items.length) return '';
+  return `<section class="hb-card hb-heads${items.some((i) => i.major) ? ' major' : ''}" role="status">${items.map((i) => {
+    const lead = i.kind === 'line' ? (i.lines || []).join(', ') || 'Transport' : HEADS_KIND[i.kind] || 'Alert';
+    const sub = [i.when ? `from ${depClock(i.when)}` : '', i.text || ''].filter(Boolean).join(' · ');
+    const inner = `<b class="hb-hu-k">${esc(lead)}</b><span class="hb-hu-t">${esc(i.title)}</span>${sub ? `<small class="muted">${esc(sub)}</small>` : ''}`;
+    return i.url ? `<a class="hb-hu k-${esc(i.kind)}${i.major ? ' major' : ''}" href="${esc(i.url)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="hb-hu k-${esc(i.kind)}${i.major ? ' major' : ''}">${inner}</div>`;
+  }).join('')}</section>`;
+}
+export function localHtml(h) {
+  const l = h && h.local;
+  if (!l) return '';
+  const bits = [];
+  if (l.air) bits.push(`<span class="hb-lc air a${Math.max(0, l.air.level)}" title="${esc(l.air.site || '')} (EPA Victoria)">Air <b>${esc(l.air.advice)}</b></span>`);
+  if (l.uv) bits.push(`<span class="hb-lc${l.uv.index >= 3 ? ' sun' : ''}" title="ARPANSA Melbourne">UV <b>${esc(`${l.uv.index} ${l.uv.word}`)}</b></span>`);
+  if (l.fire && l.fire.rating) bits.push(`<span class="hb-lc${l.fire.ban || /extreme|catastrophic/i.test(l.fire.rating) ? ' bad' : ''}" title="Fire danger today, ${esc(l.fire.district || 'Central')} district">Fire <b>${esc(l.fire.ban ? `${l.fire.rating} · Total Fire Ban` : l.fire.rating)}</b></span>`);
+  return bits.length ? `<p class="hb-lcs small">${bits.join('')}</p>` : '';
 }
 
 // No feed card here: articles live in the Feeds tab (Adrian, 13 Dec).
@@ -113,6 +137,7 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
     const down = up && Array.isArray(up.sites) ? up.sites.filter((x) => x.up === false) : [];
     drawTop(d);
     body.innerHTML = `
+      <div class="hb-heads-host">${headsHtml(heads)}</div>
       ${d.briefing ? `<section class="hb-card hb-brief"><p>${esc(d.briefing.text)}</p></section>` : ''}
       ${major.length || minor.length ? `<section class="hb-card hb-needs"><h2>Needs you</h2><ul>${major.map((n) => `<li class="hb-need" data-level="${esc(n.level || '')}">${n.url ? `<a href="${esc(n.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(n.title || '')}</b>${n.text ? ` <span class="muted">${esc(n.text)}</span>` : ''}${n.url ? '</a>' : '</span>'}</li>`).join('')}</ul>
         ${minor.length ? `<p class="muted small hb-minor">${minor.map((n) => esc(n.title || n.text || '')).join(' · ')}</p>` : ''}</section>` : ''}
@@ -123,6 +148,7 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
           <p class="hb-wx-line"><span class="hb-wx-big">${WX(w.now.code, w.now.day)}</span><b>${w.now.temp}°</b> <span class="muted">${esc(w.now.text || '')}${w.now.feels != null ? `, feels ${w.now.feels}°` : ''}</span></p>
           <p class="muted small">Today ${w.today.min}° to ${w.today.max}°${w.today.rain != null ? `, ${w.today.rain}% chance of rain` : ''}</p>
           <div class="hb-hours">${(w.hours || []).map((x) => `<div><small>${esc(x.at)}</small><span>${WX(x.code, x.day)}</span><b>${x.temp}°</b>${x.rain ? `<small class="hb-rain">${x.rain}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>
+          <div class="hb-local-host">${localHtml(heads)}</div>
           <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min}°</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
           <p class="muted tiny">${esc(w.source || '')}</p></section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
         <section class="hb-card hb-deps"><h2>Departures</h2><div class="hb-deps-host">${departuresHtml(deps)}</div></section>
@@ -137,6 +163,19 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
   let last = null;
   let deps = null;
   try { deps = JSON.parse(localStorage.getItem('dogear:hub:deps') || 'null'); } catch { /* ignore */ }
+  let heads = null;
+  try { heads = JSON.parse(localStorage.getItem('dogear:hub:heads') || 'null'); } catch { /* ignore */ }
+  const drawHeads = () => {
+    const a = $('.hb-heads-host', body); if (a) a.innerHTML = headsHtml(heads);
+    const b = $('.hb-local-host', body); if (b) b.innerHTML = localHtml(heads);
+  };
+  async function loadHeads() {
+    try {
+      heads = await api('GET', '/api/v1/hub/headsup');
+      try { localStorage.setItem('dogear:hub:heads', JSON.stringify(heads)); } catch { /* full */ }
+    } catch { /* keep the last one */ }
+    if (alive) drawHeads();
+  }
   const drawDeps = () => { const host = $('.hb-deps-host', body); if (host) host.innerHTML = departuresHtml(deps); };
   async function loadDeps() {
     try {
@@ -162,15 +201,16 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
   try { const c = JSON.parse(localStorage.getItem('dogear:hub:home') || 'null'); if (c) { last = c; draw(c); } } catch { /* ignore */ }
   load();
   loadDeps();
+  loadHeads();
   const onClick = (e) => {
     const a = e.target.closest('[data-act]');
     if (!a) return;
-    if (a.dataset.act === 'hb-refresh') { e.preventDefault(); load(true); loadDeps(); toast('Refreshing…'); }
+    if (a.dataset.act === 'hb-refresh') { e.preventDefault(); load(true); loadDeps(); loadHeads(); toast('Refreshing…'); }
     if (a.dataset.act === 'hb-retry') { e.preventDefault(); load(true); }
     if (a.dataset.act === 'hb-wx') e.preventDefault();
   };
   el.addEventListener('click', onClick);
-  const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 5 * 60e3);
+  const timer = setInterval(() => { if (document.visibilityState === 'visible') { load(); loadHeads(); } }, 5 * 60e3);
   // Departures: fetched every minute while visible; the minutes tick every 15 seconds in between.
   const depTimer = setInterval(() => { if (document.visibilityState === 'visible') loadDeps(); }, 60e3);
   const tick = setInterval(() => { for (const x of el.querySelectorAll('[data-dep]')) x.textContent = depWhen(x.dataset.dep); }, 15e3);

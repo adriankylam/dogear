@@ -133,6 +133,20 @@ test('Home departures come from adrianlam.com over DEPARTURES', async () => {
   assert.equal(r.status, 503);
 });
 
+test('Home heads-up and conditions come from adrianlam.com over DEPARTURES', async () => {
+  const heads = { updated: 'x', items: [{ id: 'train:1', kind: 'line', major: true, title: 'No trains', lines: ['Hurstbridge'] }] };
+  const local = { air: { advice: 'Good', level: 0 }, uv: { index: 5, word: 'Moderate' }, fire: null, warnings: [] };
+  let r = await client(freshEnv({ DEPARTURES: { async board() { return {}; }, async headsUp() { return heads; }, async local() { return local; } } }))('GET', '/api/v1/hub/headsup');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { heads, local });
+  r = await client(freshEnv({ DEPARTURES: { async board() { return {}; }, async headsUp() { throw new Error('x'); }, async local() { return local; } } }))('GET', '/api/v1/hub/headsup');
+  assert.deepEqual(r.data, { heads: null, local });
+  r = await client(freshEnv({ DEPARTURES: { async board() { return {}; }, async headsUp() { throw new Error('x'); }, async local() { throw new Error('y'); } } }))('GET', '/api/v1/hub/headsup');
+  assert.equal(r.status, 502);
+  r = await client(freshEnv({ DEPARTURES: { async board() { return {}; } } }))('GET', '/api/v1/hub/headsup');
+  assert.equal(r.status, 503);
+});
+
 test('invited people cannot reach Home, Feeds or Shopping', async () => {
   clearCollarCache();
   const env = freshEnv({ COLLAR: fakeCollar(), CHOW: fakeChow(), PAWS: fakePaws() });
@@ -140,7 +154,7 @@ test('invited people cannot reach Home, Feeds or Shopping', async () => {
   await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
   await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'sam@example.com', name: 'Sam', role: 'editor' });
   const sam = client({ ...env, DEV_EMAIL: undefined, DEV_MEMBER: 'sam@example.com' });
-  for (const path of ['/api/v1/hub/home', '/api/v1/hub/departures', '/api/v1/feeds/subs', '/api/v1/feeds/items', '/api/v1/feeds/img?u=https://x.com/a.png', '/api/v1/shop/lists']) {
+  for (const path of ['/api/v1/hub/home', '/api/v1/hub/departures', '/api/v1/hub/headsup', '/api/v1/feeds/subs', '/api/v1/feeds/items', '/api/v1/feeds/img?u=https://x.com/a.png', '/api/v1/shop/lists']) {
     clearCollarCache();
     const r = await sam('GET', path);
     assert.equal(r.status, 403, path);

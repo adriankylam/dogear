@@ -1042,3 +1042,21 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .hb-dep-dis { display: block; padding: 6px 0; border-top: 1px solid var(--mini-line); font-size: 13px; color: inherit; text-decoration: none; }
 .hb-dep-dis b { color: var(--warn); }
 .hb-dep-dis.planned b { color: var(--mini-muted); }
+
+/* Home: Heads-up banner (adrianlam.com headsUp(); hidden when all is fine) and the air/UV/fire line. */
+.hb-heads { display: grid; gap: 2px; padding: 10px 14px; border-color: color-mix(in srgb, #e0a84a 50%, var(--mini-line)); }
+.hb-heads.major { border-color: color-mix(in srgb, #e5484d 50%, var(--mini-line)); }
+.hb-hu { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 4px 0; color: inherit; text-decoration: none; font-size: 14px; }
+.hb-hu + .hb-hu { border-top: 1px solid var(--mini-line); }
+.hb-hu-k { flex: none; padding: 1px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, #e0a84a 22%, transparent); color: #8a5a00; }
+.hb-hu.k-line .hb-hu-k { background: #0072ce; color: #fff; }
+.hb-hu.major .hb-hu-k { background: #e5484d; color: #fff; }
+.hb-hu-t { min-width: 0; flex: 1 1 12em; }
+.hb-hu small { flex-basis: 100%; }
+.hb-lcs { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 6px 0; }
+.hb-lc { color: var(--mini-muted); }
+.hb-lc b { color: inherit; font-weight: 600; }
+.hb-lc.air.a3 b, .hb-lc.air.a4 b, .hb-lc.air.a5 b, .hb-lc.air.a6 b, .hb-lc.bad b { color: #e5484d; }
+.hb-lc.air.a2 b, .hb-lc.sun b { color: #b7791f; }
+.hb-dep.cancelled .hb-dep-dest { text-decoration: line-through; opacity: .6; }
+.hb-dep-when.bad { color: #e5484d; }

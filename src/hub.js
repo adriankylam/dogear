@@ -176,6 +176,18 @@ export const hubRoutes = {
       return json(b);
     } catch (e) { return error(502, 'unavailable', e.message || 'Departures are not available right now'); }
   },
+  // The Heads-up banner and the air/UV/fire line: adrianlam.com's headsUp() (Transport Victoria line
+  // alerts, VicEmergency warnings near home, Total Fire Ban, poor air) and local(), so Dogear holds
+  // none of those keys. { heads: { items }, local: { air, uv, fire, warnings } }; a part that failed is null.
+  'GET /api/v1/hub/headsup': async (req, env) => {
+    if (!env.DEPARTURES || typeof env.DEPARTURES.headsUp !== 'function') return notSetUp('Heads-up', 'add the DEPARTURES service binding');
+    const [heads, local] = await Promise.all([
+      timed(env.DEPARTURES.headsUp(), 12000, 'Heads-up').catch(() => null),
+      timed(env.DEPARTURES.local(), 12000, 'Conditions').catch(() => null),
+    ]);
+    if (!heads && !local) return error(502, 'unavailable', 'Heads-up is not available right now');
+    return json({ heads, local });
+  },
   // The Ask bar's data (Home tab): exchange rates and public holidays.
   'GET /api/v1/hub/rates': async () => {
     try { return json(await buildRates()); } catch { return error(502, 'unavailable', 'Rates are not available right now'); }
