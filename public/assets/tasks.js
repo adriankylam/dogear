@@ -10,6 +10,33 @@ import { filterLists, FilterError } from './taskfilter.js';
 import { progressStats, dayOf } from './taskstats.js';
 import { parseQuick, nextDue, dueLabel, timeLabel, repeatLabel, today, addDays, parseDay } from './quickadd.js';
 
+// ---------- Rain on outdoor tasks (Home tab weather, /api/v1/hub/rain; owner only) ----------
+// An outdoor task (label @outdoor/@outside/@garden/@yard, or a title like "mow the lawn") due on a
+// day with a 50% or higher chance of rain shows an umbrella with the chance.
+const OUTDOOR_LABELS = /^(outdoors?|outside|garden|gardening|yard)$/i;
+const OUTDOOR_WORDS = /\b(mow|mowing|lawns?|garden(ing)?|weed(ing)?|hedges?|prun(e|ing)|wash (the )?car|car wash|gutters?|bbq|barbecue|picnic|hike|hiking|bushwalk|walk the dog|dog walk|bike ride|cycle|cycling|paint (the )?(fence|deck|house)|fence|deck|pool|washing (on the line|out)|hang (out )?(the )?washing|outdoors?|outside|park run|parkrun|beach|camping|sweep (the )?(path|driveway)|leaves|compost|plant(ing)?)\b/i;
+export function isOutdoor(t) {
+  return (t.labels || []).some((l) => OUTDOOR_LABELS.test(l)) || OUTDOOR_WORDS.test(t.title || '');
+}
+let rainDays = null; // Map date -> { rain, text }
+let rainAt = 0;
+try { const c = JSON.parse(localStorage.getItem('dogear:rain') || 'null'); if (c && Date.now() - c.at < 6 * 3600e3) { rainDays = new Map(c.days.map((d) => [d.date, d])); rainAt = c.at; } } catch { /* none */ }
+async function loadRain() {
+  if (!store.isOwner || Date.now() - rainAt < 30 * 60e3) return;
+  rainAt = Date.now();
+  try {
+    const r = await api('GET', '/api/v1/hub/rain');
+    rainDays = new Map((r.days || []).map((d) => [d.date, d]));
+    try { localStorage.setItem('dogear:rain', JSON.stringify({ at: Date.now(), days: r.days || [] })); } catch { /* full */ }
+    rerender();
+  } catch { /* no umbrellas today */ }
+}
+export function rainFor(t) {
+  if (!rainDays || t.done_at || !t.due || !isOutdoor(t)) return null;
+  const d = rainDays.get(t.due);
+  return d && d.rain >= 50 ? d : null;
+}
+
 const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 const PRIORITY = { 1: 'Priority 1', 2: 'Priority 2', 3: 'Priority 3', 4: 'No priority' };
 const REPEATS = ['every day', 'every weekday', 'every week', 'every 2 weeks', 'every month', 'every year'];
@@ -413,6 +440,7 @@ export function mountTasks(el, view, param) {
   mounted = { el, view, param, showDone: false };
   tasks.addEventListener('change', rerender);
   render();
+  loadRain();
   // Tasks added elsewhere (the iPhone app's New task sheet, a shortcut, another device) show
   // when a list opens, not only at the next minute's sync.
   tasks.syncSoon();
@@ -677,6 +705,8 @@ function rowHtml(t, { view, tree, depth = 0, drag = false } = {}) {
   const proj = t.project_id && tasks.projects.get(t.project_id);
   const meta = [];
   if (t.due) meta.push(`<span class="tk-due${t.due < d && !t.done_at ? ' overdue' : t.due === d ? ' today' : ''}">${ICONS.calendar}${esc(dueLabel(t.due, d))}${t.time ? ` ${esc(timeLabel(t.time))}${t.duration ? `–${esc(timeLabel(endTime(t.time, t.duration)))}` : ''}` : ''}</span>`);
+  const wet = rainFor(t);
+  if (wet) meta.push(`<span class="tk-rain" title="${esc(`${wet.rain}% chance of rain${wet.text ? ` · ${wet.text}` : ''} (BOM model) · outdoor task`)}">☔ ${wet.rain}%</span>`);
   if (t.duration && !t.time) meta.push(`<span title="Takes ${esc(durationLabel(t.duration))}">⏱ ${esc(durationLabel(t.duration))}</span>`);
   if (t.deadline) meta.push(`<span class="tk-deadline${t.deadline < d && !t.done_at ? ' overdue' : t.deadline === d ? ' today' : ''}" title="Deadline">⚑ ${esc(dueLabel(t.deadline, d))}</span>`);
   if (t.time && Array.isArray(t.reminders) && (t.reminders.length > 1 || t.reminders[0] > 0)) meta.push(`<span title="${esc(t.reminders.map(reminderLabel).join(', '))}">🔔${t.reminders.length > 1 ? ` ${t.reminders.length}` : ''}</span>`);

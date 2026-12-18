@@ -221,6 +221,27 @@ export const MIGRATIONS = [
     `CREATE INDEX IF NOT EXISTS task_done_logged ON task_done(user_id, logged_at)`,
     `CREATE TABLE IF NOT EXISTS task_prefs (user_id TEXT PRIMARY KEY, prefs TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
   ],
+  // 12: Bookshelf (owner only, src/books.js): one row per book, Open Library ids where known.
+  [
+    `CREATE TABLE IF NOT EXISTS books (
+      id TEXT PRIMARY KEY,
+      ol_key TEXT,
+      title TEXT NOT NULL,
+      authors TEXT NOT NULL DEFAULT '',
+      cover_id INTEGER,
+      isbn TEXT,
+      year INTEGER,
+      pages INTEGER,
+      status TEXT NOT NULL DEFAULT 'want',
+      rating INTEGER,
+      progress INTEGER,
+      started TEXT,
+      finished TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`,
+  ],
 ];
 
 let ready = null; // per isolate: the schema check runs once

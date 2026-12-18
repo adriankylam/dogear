@@ -15,6 +15,18 @@ iPhone app (`ios/`).
 - **Tasks** (`#/tasks/…`): quick add that reads dates, times, `#project`, `@label`, `p1`–`p4` and
   repeats ("Buy milk tomorrow 5pm #Home @shops p1", "Gym every mon,wed,fri 7am"); Today,
   Upcoming, Inbox, projects, labels, subtasks. Ticking a repeating task moves it to its next date.
+- **Rain on outdoor tasks**: a task labelled `@outdoor` (or `@outside`, `@garden`, `@yard`), or
+  one whose title sounds like it ("mow the lawn", "clean gutters", "walk the dog"), shows ☔ and
+  the chance of rain when its day is 50% or wetter (owner only; `/api/v1/hub/rain`, the Home tab's
+  BOM-model weather).
+- **Bookshelf** (`#/books`, owner only, `src/books.js`): a private reading log. Find books on
+  Open Library (free, no key) or type one in; Reading / Want to read / Read / Didn't finish,
+  1–5 stars, page progress, dates, notes and highlights, a books-a-year goal, Goodreads CSV import
+  (skips books already there) and CSV export. Covers go through the picture proxy.
+- **Home Heads-up**: a banner above the briefing with line disruptions, nearby emergency
+  warnings, Total Fire Ban and poor air, plus an air/UV/fire line in the weather card; all from
+  adrianlam.com's `HomeDepartures.headsUp()` / `local()` over the `DEPARTURES` binding
+  (`/api/v1/hub/headsup`), hidden when there's nothing to say.
 - **Sharing**: a read-only link (`/share/#KEY`) or a **list link** (`/list/#KEY`) where anyone
   can add, tick, change and remove to-do items with no sign-in (shopping lists). Either link
   stops working the moment it's turned off.

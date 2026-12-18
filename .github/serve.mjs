@@ -62,7 +62,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.HUB) {
     const f = await import('./hub-fakes.mjs');
     f.fakeOutside();
-    Object.assign(env, { PAWS: f.fakePaws(), KENNEL: f.fakeKennel(), CHOW: f.fakeChow(), HOME: { async get() { return { date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date()), text: 'Two parcels on the way, one arriving today. Lemon chicken is on for dinner, and two pull requests are waiting for you.', at: new Date().toISOString() }; } } });
+    Object.assign(env, { PAWS: f.fakePaws(), KENNEL: f.fakeKennel(), CHOW: f.fakeChow(), DEPARTURES: f.fakeDepartures(), HOME: { async get() { return { date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(new Date()), text: 'Two parcels on the way, one arriving today. Lemon chicken is on for dinner, and two pull requests are waiting for you.', at: new Date().toISOString() }; } } });
   }
   const server = await serve(env, Number(process.env.PORT || 8787));
   console.log(`Dogear on http://localhost:${server.address().port}`);

@@ -10,6 +10,7 @@ import { STARTERS, starterBlocks } from './templates.js';
 import { importFiles, exportAll, exportPageMd } from './transfer.js';
 import { tasks, taskNav, mountTasks, newProject, quickAddDialog, homeTasks } from './tasks.js';
 import { mountHome, mountFeeds, mountShop, HUB_ICONS } from './hub.js';
+import { mountBooks } from './books.js';
 import { mountAlerts, sanitizeHtml } from './alerts.js';
 import { initSwipeBack, noteRoute } from './swipeback.js';
 
@@ -394,7 +395,7 @@ function markActive() {
   $$('[data-nav]', side).forEach((a) => a.classList.toggle('active', location.hash === `#/${a.dataset.nav}`));
   // Today and Upcoming are part of the main task list now.
   if (/^#\/tasks\/(today|upcoming)$/.test(location.hash)) $$('[data-nav="tasks"]', side).forEach((a) => a.classList.add('active'));
-  const hub = /^#\/(feeds|shop|alerts)\//.exec(location.hash);
+  const hub = /^#\/(feeds|shop|alerts|books)\//.exec(location.hash);
   if (hub) $$(`[data-nav="${hub[1]}"]`, side).forEach((a) => a.classList.add('active'));
 }
 
@@ -1225,6 +1226,16 @@ function showHub(hash) {
   markActive();
 }
 
+// ---------- Bookshelf (owner only; src/books.js) ----------
+function showBooks() {
+  closeCurrent();
+  if (!store.isOwner) { location.hash = '#/tasks'; return; }
+  main.innerHTML = '<div class="hb-host"></div>';
+  closeTasks = mountBooks($('.hb-host', main));
+  document.title = 'Bookshelf · Dogear';
+  markActive();
+}
+
 // ---------- Alerts (Howl; src/alerts.js proxies to the howl Worker) ----------
 // The owner always has Alerts. Someone else has them once Adrian adds them to Howl's People
 // (howlKnown turns true when Howl answers for them).
@@ -1292,6 +1303,7 @@ function hubNav() {
       <li><a href="#/home" data-nav="home">${ICONS.home}<span>Home</span></a></li>
       <li><a href="#/feeds" data-nav="feeds"><span class="hb-nav-ic">${HUB_ICONS.feeds}</span><span>Feeds</span></a></li>
       <li><a href="#/shop" data-nav="shop"><span class="hb-nav-ic">${HUB_ICONS.cart}</span><span>Shopping</span></a></li>
+      <li><a href="#/books" data-nav="books"><span class="hb-nav-ic" aria-hidden="true">📚</span><span>Bookshelf</span></a></li>
       <li><a href="#/alerts" data-nav="alerts"><span class="hb-nav-ic">${HUB_ICONS.bell}</span><span>Alerts</span><span class="hw-badge" hidden></span></a></li>
     </ul></section>`;
 }
@@ -1307,6 +1319,7 @@ function route() {
   else if (hash === '/tasks' || hash.startsWith('/tasks/')) showTasks(hash);
   else if (/^\/(home|feeds|shop)(\/|$)/.test(hash)) showHub(hash);
   else if (/^\/alerts(\/|$)/.test(hash)) showAlerts(hash);
+  else if (hash === '/books') showBooks();
   else if (hash === '/trash') showTrash();
   else if (hash === '/settings') showSettings();
   else if (hash === '/new') { history.replaceState(null, '', '#/'); newPage(); return; }

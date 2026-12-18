@@ -123,6 +123,22 @@ export function fakeChow() {
   };
 }
 
+// adrianlam.com's HomeDepartures: departures, the Heads-up banner and conditions (QUIET=1: all clear).
+export function fakeDepartures() {
+  const at = (m) => new Date(Date.now() + m * 60e3).toISOString();
+  return {
+    async board() { return { updated: at(0), stale: false, disruptions: [], stops: [
+      { mode: 'train', name: 'Fairfield', toward: 'city', departures: [{ line: 'Hurstbridge', destination: 'Flinders Street', scheduled: at(2), estimated: at(4), platform: '1' }, { line: 'Hurstbridge', destination: 'Flinders Street', scheduled: at(12), estimated: null, cancelled: true }, { line: 'Hurstbridge', destination: 'Flinders Street', scheduled: at(22), estimated: null, platform: '1' }] },
+      { mode: 'bus', name: 'Station St/Darebin Rd', departures: [{ line: '546', destination: 'Melbourne University', scheduled: at(5), estimated: at(5), away_m: 950 }, { line: '510', destination: 'Ivanhoe', scheduled: at(9) }] },
+    ] }; },
+    async headsUp() { return { updated: at(0), items: process.env.QUIET ? [] : [
+      { id: 'train:a1', kind: 'line', major: true, title: 'Buses replace trains between Clifton Hill and Eltham', lines: ['Hurstbridge'], url: 'https://www.ptv.vic.gov.au/disruptions/' },
+      { id: 'fire:x', kind: 'fire', major: true, title: 'Total Fire Ban today · Extreme fire danger', text: 'Central district', lines: [] },
+    ] }; },
+    async local() { return { air: { site: 'Alphington', advice: 'Good', level: 0 }, uv: { index: 8.2, word: 'Very high' }, fire: { rating: process.env.QUIET ? 'Moderate' : 'Extreme', ban: !process.env.QUIET, district: 'Central' }, warnings: [] }; },
+  };
+}
+
 // Weather and feed pictures without the internet.
 export function fakeOutside() {
   const real = globalThis.fetch;
@@ -139,7 +155,11 @@ export function fakeOutside() {
         hourly: { time: hours.map(iso), temperature_2m: hours.map((d, k) => 22 + Math.sin(k / 4) * 4), precipitation_probability: hours.map((d, k) => (k % 7 === 0 ? 30 : 0)), weather_code: hours.map((d, k) => [2, 3, 61, 1][k % 4]), is_day: hours.map((d) => (d.getHours() > 6 && d.getHours() < 20 ? 1 : 0)) },
         daily: { time: days, temperature_2m_max: [25, 27, 19, 22, 30, 24], temperature_2m_min: [12, 14, 11, 10, 16, 13], precipitation_probability_max: [10, 0, 80, 20, 0, 40], weather_code: [2, 0, 63, 3, 1, 80] } }), { headers: { 'content-type': 'application/json' } });
     }
-    if (url.startsWith('https://images.example.com/')) return new Response(png, { headers: { 'content-type': 'image/png' } });
+    if (url.startsWith('https://images.example.com/') || url.startsWith('https://covers.openlibrary.org/')) return new Response(png, { headers: { 'content-type': 'image/png' } });
+    if (url.startsWith('https://openlibrary.org/search.json')) return new Response(JSON.stringify({ docs: [
+      { key: '/works/OL27448W', title: 'The Lord of the Rings', author_name: ['J.R.R. Tolkien'], first_publish_year: 1954, cover_i: 1, number_of_pages_median: 1216 },
+      { key: '/works/OL262758W', title: 'The Hobbit', author_name: ['J.R.R. Tolkien'], first_publish_year: 1937, cover_i: 2, number_of_pages_median: 310 },
+    ] }), { headers: { 'content-type': 'application/json' } });
     return real(u, init);
   };
 }

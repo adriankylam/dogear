@@ -176,6 +176,14 @@ export const hubRoutes = {
       return json(b);
     } catch (e) { return error(502, 'unavailable', e.message || 'Departures are not available right now'); }
   },
+  // Rain chance per day for the next 6 days (the Home tab's weather), for the umbrella on outdoor
+  // tasks in My tasks: { days: [{ date, rain, text }] }.
+  'GET /api/v1/hub/rain': async () => {
+    try {
+      const w = await weather();
+      return json({ days: (w.days || []).map((d) => ({ date: d.date, rain: d.rain, text: d.text })) }, { cache: 'private, max-age=1800' });
+    } catch { return error(502, 'unavailable', 'Weather is not available right now'); }
+  },
   // The Heads-up banner and the air/UV/fire line: adrianlam.com's headsUp() (Transport Victoria line
   // alerts, VicEmergency warnings near home, Total Fire Ban, poor air) and local(), so Dogear holds
   // none of those keys. { heads: { items }, local: { air, uv, fire, warnings } }; a part that failed is null.
