@@ -1263,7 +1263,7 @@ function showAlerts(hash) {
   closeTasks = () => { unswipe(); view.close(); };
   markActive();
 }
-// Swipe an alert right to remove it (Adrian, 18 Dec). Uses the alert's own Delete button, so
+// Swipe an alert left or right to remove it (Adrian, 18 Dec). Uses the alert's own Delete button, so
 // alerts.js (Howl's copy) stays untouched; people without delete rights get no swipe.
 function swipeToDelete(host) {
   let card = null; let x0 = 0; let y0 = 0; let dx = 0; let dir = null;
@@ -1271,23 +1271,23 @@ function swipeToDelete(host) {
   const start = (e) => {
     const t = e.touches[0];
     const c = e.target.closest('.hw-alert');
-    if (!c || !c.querySelector('[data-act="del"]') || e.target.closest('a, button, input, textarea') || t.clientX < 24) { card = null; return; }
+    if (!c || !c.querySelector('[data-act="del"]') || e.target.closest('a, button, input, textarea') || t.clientX < 24 || t.clientX > window.innerWidth - 16) { card = null; return; }
     card = c; x0 = t.clientX; y0 = t.clientY; dx = 0; dir = null; card.style.transition = 'none';
   };
   const move = (e) => {
     if (!card) return;
     const t = e.touches[0]; const mx = t.clientX - x0; const my = t.clientY - y0;
-    if (!dir) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; dir = Math.abs(mx) > Math.abs(my) && mx > 0 ? 'x' : 'y'; }
+    if (!dir) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; dir = Math.abs(mx) > Math.abs(my) ? 'x' : 'y'; }
     if (dir !== 'x') { card = null; return; }
     e.preventDefault();
-    dx = Math.max(0, mx);
-    card.style.transform = `translateX(${dx}px)`; card.style.opacity = String(Math.max(0.3, 1 - dx / (card.offsetWidth || 300)));
+    dx = mx;
+    card.style.transform = `translateX(${dx}px)`; card.style.opacity = String(Math.max(0.3, 1 - Math.abs(dx) / (card.offsetWidth || 300)));
   };
   const end = () => {
     if (!card) return;
     const c = card; card = null;
-    if (dir === 'x' && dx > Math.min(120, (c.offsetWidth || 300) * 0.35)) {
-      c.style.transition = 'transform .16s ease-out, opacity .16s ease-out'; c.style.transform = 'translateX(110%)'; c.style.opacity = '0';
+    if (dir === 'x' && Math.abs(dx) > Math.min(120, (c.offsetWidth || 300) * 0.35)) {
+      c.style.transition = 'transform .16s ease-out, opacity .16s ease-out'; c.style.transform = `translateX(${dx < 0 ? '-' : ''}110%)`; c.style.opacity = '0';
       setTimeout(() => { const del = c.querySelector('[data-act="del"]'); if (del) del.click(); setTimeout(() => { if (c.isConnected) reset(c); }, 1500); }, 160);
     } else reset(c);
   };
