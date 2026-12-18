@@ -136,13 +136,22 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     @MainActor private var waiting: String?
     @MainActor func go(_ route: String) { if let open { open(route) } else { waiting = route } }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if await Howl.respond(response, open: { route in NotificationRouter.shared.go(route) }) { return }
-        let route = response.notification.request.content.userInfo["route"] as? String ?? "#/tasks"
-        await MainActor.run { go(route) }
+    // The completion-handler versions, not the `async` ones: iOS calls the async versions off the
+    // main thread and then finishes them there too, and UIKit stops the app ("Call must be made on
+    // main thread") when the finish of a tap on a notification is reported from a background
+    // thread. That is the crash on opening an alert. Everything here now runs, and finishes, on
+    // the main thread.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        Task { @MainActor in
+            defer { completionHandler() }
+            if await Howl.respond(response, open: { route in NotificationRouter.shared.go(route) }) { return }
+            go(response.notification.request.content.userInfo["route"] as? String ?? "#/tasks")
+        }
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound, .list])
     }
 }
