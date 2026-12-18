@@ -1044,3 +1044,4 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .hb-dep-dis.planned b { color: var(--mini-muted); }
 /* iPhone Alerts tab: alerts only (no Send/Apps/Devices/Settings tabs). */
 .hw-only .hw-tabs { display: none; }
+.hw-host .hw-alert { touch-action: pan-y; will-change: transform; }
