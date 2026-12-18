@@ -207,6 +207,17 @@ export const hubRoutes = {
     if (!heads && !local) return error(502, 'unavailable', 'Heads-up is not available right now');
     return json({ heads, local });
   },
+  // × on a transport alert in Heads-up: adrianlam.com keeps the hidden list (its dashboard and Howl
+  // leave the alert out too). Body { id, title, lines }.
+  'POST /api/v1/hub/headsup/hide': async (req, env) => {
+    if (!env.DEPARTURES || typeof env.DEPARTURES.hideAlert !== 'function') return notSetUp('Heads-up', 'add the DEPARTURES service binding');
+    const b = await readBody(req);
+    if (!b || typeof b.id !== 'string' || !b.id) return error(400, 'bad_request', 'Which alert?');
+    try {
+      const r = await timed(env.DEPARTURES.hideAlert({ id: b.id.slice(0, 200), title: String(b.title || '').slice(0, 200), lines: Array.isArray(b.lines) ? b.lines.slice(0, 6).map(String) : [], hidden: true }), 12000, 'Heads-up');
+      return r && r.ok ? json({ ok: true }) : error(502, 'unavailable', 'Could not hide it right now');
+    } catch { return error(502, 'unavailable', 'Could not hide it right now'); }
+  },
   // The Ask bar's data (Home tab): exchange rates and public holidays.
   'GET /api/v1/hub/rates': async () => {
     try { return json(await buildRates()); } catch { return error(502, 'unavailable', 'Rates are not available right now'); }

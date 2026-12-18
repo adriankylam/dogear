@@ -136,6 +136,7 @@ export function fakeDepartures() {
       { id: 'train:a1', kind: 'line', major: true, title: 'Buses replace trains between Clifton Hill and Eltham', lines: ['Hurstbridge'], url: 'https://www.ptv.vic.gov.au/disruptions/' },
       { id: 'fire:x', kind: 'fire', major: true, title: 'Total Fire Ban today · Extreme fire danger', text: 'Central district', lines: [] },
     ] }; },
+    async hideAlert(i) { return { ok: Boolean(i && i.id), hidden: 1 }; },
     async local() { return { air: { site: 'Alphington', advice: 'Good', level: 0 }, uv: { index: 8.2, word: 'Very high' }, fire: { rating: process.env.QUIET ? 'Moderate' : 'Extreme', ban: !process.env.QUIET, district: 'Central' }, warnings: [] }; },
   };
 }

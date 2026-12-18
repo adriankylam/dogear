@@ -1046,7 +1046,11 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 .hb-heads { display: grid; gap: 2px; padding: 10px 14px; border-color: color-mix(in srgb, #e0a84a 50%, var(--mini-line)); }
 .hb-heads.major { border-color: color-mix(in srgb, #e5484d 50%, var(--mini-line)); }
 .hb-hu { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 4px 0; color: inherit; text-decoration: none; font-size: 14px; }
-.hb-hu + .hb-hu { border-top: 1px solid var(--mini-line); }
+.hb-hu + .hb-hu, .hb-hu-row + .hb-hu, .hb-hu + .hb-hu-row, .hb-hu-row + .hb-hu-row { border-top: 1px solid var(--mini-line); }
+.hb-hu-row { display: flex; align-items: flex-start; gap: 6px; }
+.hb-hu-row > .hb-hu { flex: 1 1 auto; min-width: 0; }
+.hb-hu-x { flex: none; border: 0; background: none; color: var(--mini-muted); font-size: 20px; line-height: 1; padding: 4px 6px; cursor: pointer; border-radius: 4px; }
+.hb-hu-x:hover, .hb-hu-x:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
 .hb-hu-k { flex: none; padding: 1px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, #e0a84a 22%, transparent); color: #8a5a00; }
 .hb-hu.k-line .hb-hu-k { background: #0072ce; color: #fff; }
 .hb-hu.major .hb-hu-k { background: #e5484d; color: #fff; }

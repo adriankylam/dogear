@@ -147,6 +147,18 @@ test('Home heads-up and conditions come from adrianlam.com over DEPARTURES', asy
   assert.equal(r.status, 503);
 });
 
+test('Home heads-up: × hides a transport alert through adrianlam.com', async () => {
+  const seen = [];
+  const env = freshEnv({ DEPARTURES: { async hideAlert(i) { seen.push(i); return { ok: true, hidden: 1 }; } } });
+  let r = await client(env)('POST', '/api/v1/hub/headsup/hide', { id: 'train:1', title: 'Planned works', lines: ['Hurstbridge'] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(seen, [{ id: 'train:1', title: 'Planned works', lines: ['Hurstbridge'], hidden: true }]);
+  r = await client(env)('POST', '/api/v1/hub/headsup/hide', {});
+  assert.equal(r.status, 400);
+  r = await client(freshEnv({ DEPARTURES: { async board() { return {}; } } }))('POST', '/api/v1/hub/headsup/hide', { id: 'x' });
+  assert.equal(r.status, 503);
+});
+
 test('invited people cannot reach Home, Feeds or Shopping', async () => {
   clearCollarCache();
   const env = freshEnv({ COLLAR: fakeCollar(), CHOW: fakeChow(), PAWS: fakePaws() });
@@ -154,7 +166,7 @@ test('invited people cannot reach Home, Feeds or Shopping', async () => {
   await owner('POST', '/api/v1/spaces', { id: 'sp-family01', name: 'Family' });
   await owner('POST', '/api/v1/spaces/sp-family01/members', { email: 'sam@example.com', name: 'Sam', role: 'editor' });
   const sam = client({ ...env, DEV_EMAIL: undefined, DEV_MEMBER: 'sam@example.com' });
-  for (const path of ['/api/v1/hub/home', '/api/v1/hub/departures', '/api/v1/hub/headsup', '/api/v1/feeds/subs', '/api/v1/feeds/items', '/api/v1/feeds/img?u=https://x.com/a.png', '/api/v1/shop/lists']) {
+  for (const path of ['/api/v1/hub/home', '/api/v1/hub/departures', '/api/v1/hub/headsup', '/api/v1/hub/headsup/hide', '/api/v1/feeds/subs', '/api/v1/feeds/items', '/api/v1/feeds/img?u=https://x.com/a.png', '/api/v1/shop/lists']) {
     clearCollarCache();
     const r = await sam('GET', path);
     assert.equal(r.status, 403, path);

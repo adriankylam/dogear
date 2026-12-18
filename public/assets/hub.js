@@ -94,7 +94,9 @@ export function headsHtml(h) {
     const lead = i.kind === 'line' ? (i.lines || []).join(', ') || 'Transport' : HEADS_KIND[i.kind] || 'Alert';
     const sub = [i.when ? `from ${depClock(i.when)}` : '', i.text || ''].filter(Boolean).join(' · ');
     const inner = `<b class="hb-hu-k">${esc(lead)}</b><span class="hb-hu-t">${esc(i.title)}</span>${sub ? `<small class="muted">${esc(sub)}</small>` : ''}`;
-    return i.url ? `<a class="hb-hu k-${esc(i.kind)}${i.major ? ' major' : ''}" href="${esc(i.url)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="hb-hu k-${esc(i.kind)}${i.major ? ' major' : ''}">${inner}</div>`;
+    const row = i.url ? `<a class="hb-hu k-${esc(i.kind)}${i.major ? ' major' : ''}" href="${esc(i.url)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="hb-hu k-${esc(i.kind)}${i.major ? ' major' : ''}">${inner}</div>`;
+    // Transport alerts can be hidden for good (adrianlam.com Settings › Hidden alerts brings them back).
+    return i.kind === 'line' ? `<div class="hb-hu-row">${row}<button type="button" class="hb-hu-x" data-act="hb-hide" data-id="${esc(i.id)}" title="Hide this alert" aria-label="Hide: ${esc(i.title)}">×</button></div>` : row;
   }).join('')}</section>`;
 }
 export function localHtml(h) {
@@ -216,7 +218,21 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
     if (a.dataset.act === 'hb-retry') { e.preventDefault(); load(true); }
     if (a.dataset.act === 'hb-wx') e.preventDefault();
     if (a.dataset.act === 'hb-parcel-add') { e.preventDefault(); addParcel(); }
+    if (a.dataset.act === 'hb-hide') { e.preventDefault(); hideAlert(a.dataset.id); }
   };
+  // × on a transport alert: gone here at once, and on the dashboard and in Howl from then on.
+  async function hideAlert(id) {
+    const items = (heads && heads.heads && heads.heads.items) || [];
+    const item = items.find((i) => i.id === id);
+    if (!item) return;
+    heads = { ...heads, heads: { ...heads.heads, items: items.filter((i) => i.id !== id) } };
+    drawHeads();
+    try {
+      await api('POST', '/api/v1/hub/headsup/hide', { id, title: item.title, lines: item.lines || [] });
+      try { localStorage.setItem('dogear:hub:heads', JSON.stringify(heads)); } catch { /* full */ }
+      toast('Hidden. adrianlam.com Settings › Hidden alerts brings it back.');
+    } catch (err) { toast(err.message || 'Could not hide it'); loadHeads(); }
+  }
   // Deliveries card: add a parcel to Paws Parcels (tracking number, then an optional name).
   async function addParcel() {
     const number = await promptDialog('Add a parcel', { placeholder: 'Tracking number', ok: 'Next', label: 'Tracking number' });
