@@ -209,35 +209,56 @@ struct TrainWeatherView: View {
         entry.problem ?? train?.error ?? "No trains soon"
     }
 
+    /// Small (Adrian 18 Dec): the medium widget's information at half the size: three trains with
+    /// time, platform and lateness, then the weather now with high and low.
     private var small: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(heading.ifEmpty("Next train"), systemImage: "tram.fill")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-            if let n = entry.next {
-                Text(entry.when(n)).font(.system(size: 30, weight: .bold, design: .rounded)).minimumScaleFactor(0.6).lineLimit(1)
-                Text(detail(n)).font(.caption2).foregroundStyle(n.late > 0 ? .orange : .secondary).lineLimit(1)
-                let rest = entry.upcoming.drop(while: { $0 != n }).dropFirst().prefix(2)
-                if !rest.isEmpty {
-                    Text("then " + rest.map { entry.when($0) }.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Image(systemName: "tram.fill")
+                Text(heading.ifEmpty("Next trains")).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            if entry.upcoming.isEmpty {
+                Text(problemText).font(.caption).foregroundStyle(.secondary).lineLimit(3)
             } else {
-                Text(problemText).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                ForEach(entry.upcoming.prefix(3), id: \.self) { d in
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(entry.when(d))
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .strikethrough(d.cancelled)
+                            .foregroundStyle(d.cancelled ? .red : .primary)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .widgetAccentable()
+                        Spacer(minLength: 2)
+                        Text(shortDetail(d)).font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(d.late > 0 ? .orange : .secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                }
             }
             Spacer(minLength: 0)
-            weatherLine
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var weatherLine: some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol).symbolRenderingMode(.multicolor)
-            Text(temp).font(.subheadline.weight(.semibold))
-            if let hi = weather?.max, let lo = weather?.min {
-                Text("\(hi)° / \(lo)°").font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                Image(systemName: symbol).symbolRenderingMode(.multicolor)
+                Text(temp).font(.subheadline.weight(.bold)).widgetAccentable()
+                Text(smallWeather).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
-        .lineLimit(1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// "Mostly clear · 22/12"
+    private var smallWeather: String {
+        var parts: [String] = []
+        if let t = weather?.text { parts.append(t) }
+        if let hi = weather?.max, let lo = weather?.min { parts.append("\(hi)°/\(lo)°") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "9:51 · p1 · +2" under a train in the small widget.
+    private func shortDetail(_ d: TrainDeparture) -> String {
+        var parts = [TrainWords.clock(d.at)]
+        if let p = d.platform { parts.append("p\(p)") }
+        if d.late > 0 { parts.append("+\(d.late)") }
+        return parts.joined(separator: " · ")
     }
 
     private var medium: some View {
