@@ -33,6 +33,7 @@ const ICON = {
   lines: '<svg viewBox="0 0 24 24"><path d="M4.5 8h15M4.5 12h15M4.5 16h15"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z"/></svg>',
   page: '<svg viewBox="0 0 24 24"><rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9 8h6M9 11.5h6M9 15h4"/></svg>',
+  sort: '<svg viewBox="0 0 24 24"><path d="M8 5v14M4.5 15.5 8 19l3.5-3.5M16 19V5M12.5 8.5 16 5l3.5 3.5"/></svg>',
   share: '<svg viewBox="0 0 24 24"><path d="M12 3.5v11M8 7l4-3.5L16 7M7 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1"/></svg>',
 };
 export { ICON as HUB_ICONS };
@@ -464,8 +465,24 @@ export function mountFeeds(el, rest = '') {
   const starredOnly = () => pref('starredOnly', false) && stream !== 'starred';
   const unreadOnly = () => pref('unreadOnly', true) && stream !== 'starred' && !starredOnly();
   const showMode = () => (pref('starredOnly', false) ? 'starred' : pref('unreadOnly', true) ? 'unread' : 'all');
-  // Everything (read and unread) reads oldest to newest; the other filters follow the Oldest first setting.
-  const oldest = () => showMode() === 'all' || pref('oldest', false);
+  // Sort order is kept per filter (Unread, Starred, Everything), chosen from the sort button.
+  // Everything starts oldest to newest; Unread and Starred start from the old Oldest first switch.
+  const orderMode = () => (stream === 'starred' ? 'starred' : showMode());
+  const orderOf = (m) => pref(`order_${m}`, m === 'all' || pref('oldest', false) ? 'old' : 'new');
+  const oldest = () => orderOf(orderMode()) === 'old';
+  function setOrder(v) {
+    if (orderOf(orderMode()) === v) return;
+    setPref(`order_${orderMode()}`, v);
+    feedsState.lists.clear(); listEl.scrollTop = 0; drawList(); loadList();
+  }
+  function sortMenu(anchor) {
+    menu(anchor, [
+      { heading: 'Sort' },
+      { label: 'Newest first', checked: !oldest(), onClick: () => setOrder('new') },
+      { label: 'Oldest first', checked: oldest(), onClick: () => setOrder('old') },
+    ]);
+  }
+  const sortLabel = () => (oldest() ? 'Sort: oldest first' : 'Sort: newest first');
   const key = () => `${stream}|${starredOnly() ? 's' : unreadOnly() ? 'u' : 'a'}|${oldest() ? 'o' : 'n'}`;
 
   // ----- sources -----
@@ -504,6 +521,7 @@ export function mountFeeds(el, rest = '') {
     const name = STREAM_NAME(stream);
     listEl.innerHTML = `<div class="fd-list-head">${PHONE() ? `<a class="icon-btn" href="#/feeds" aria-label="All feeds">${ICONS.back}</a>` : ''}<h2>${esc(name)}</h2>
       ${stream !== 'starred' ? `<button type="button" class="btn small ghost fd-toggle" data-act="fd-unread" title="Show unread only, or everything (U)">${unreadOnly() ? 'Unread' : 'All'}</button>` : ''}
+      <button type="button" class="icon-btn fd-sort" data-act="fd-sort" aria-label="${sortLabel()}" title="${sortLabel()}" data-old="${oldest()}">${ICON.sort}</button>
       <button type="button" class="icon-btn" data-act="fd-markall" aria-label="Mark all as read" title="Mark all as read (A)">${ICON.checkAll}</button>
       <button type="button" class="icon-btn" data-act="fd-listmenu" aria-label="More">${ICONS.dots}</button></div>
       <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : L.items.length ? L.items.map(rowHtml).join('') + (L.more ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : `<div class="fd-empty"><p>🎉</p><p>${unreadOnly() ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>`;
@@ -557,6 +575,7 @@ export function mountFeeds(el, rest = '') {
     const keepScroll = listEl.scrollTop;
     listEl.innerHTML = `<div class="fd-phead"><a class="fd-circ" href="#/feeds/sources" aria-label="Feeds and folders">${ICON.back}</a>
         <div class="fd-ptitle"><b>${esc(title)}</b><small>${esc(feedsState.refreshing ? 'Checking for new articles…' : sub)}</small></div>
+        <button type="button" class="fd-circ fd-sort" data-act="fd-sort" aria-label="${sortLabel()}" data-old="${oldest()}">${ICON.sort}</button>
         <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button></div>
       <div class="fd-ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="fd-ptr-bg" cx="12" cy="12" r="9"/><circle class="fd-ptr-arc" cx="12" cy="12" r="9" pathLength="100"/></svg></div>
       <div class="fd-psearch"${searchOpen ? '' : ' hidden'}><input type="search" placeholder="Search these articles" value="${esc(query)}" aria-label="Search these articles"></div>
@@ -831,7 +850,7 @@ export function mountFeeds(el, rest = '') {
     menu(anchor, [
       { heading: 'Articles' },
       { label: 'Show unread only', checked: pref('unreadOnly', true), onClick: flip('unreadOnly', true) },
-      { label: 'Oldest first', checked: pref('oldest', false), onClick: flip('oldest', false) },
+      { label: 'Oldest first', checked: oldest(), onClick: () => setOrder(oldest() ? 'new' : 'old') },
       { label: 'Load full article text', checked: pref('fullText', true), onClick: () => setPref('fullText', !pref('fullText', true)) },
       { label: 'Mark read when opened', checked: pref('markOnOpen', true), onClick: () => setPref('markOnOpen', !pref('markOnOpen', true)) },
       { label: 'Mark read while scrolling', checked: pref('markOnScroll', false), onClick: () => setPref('markOnScroll', !pref('markOnScroll', false)) },
@@ -962,6 +981,7 @@ export function mountFeeds(el, rest = '') {
       case 'fd-show': e.preventDefault(); setShow(a.dataset.show); break;
       case 'fd-search': { e.preventDefault(); const open = listEl.dataset.search !== '1'; listEl.dataset.search = open ? '1' : ''; if (!open) query = ''; drawList(); if (open) $('.fd-psearch input', listEl).focus(); break; }
       case 'fd-listmenu': e.preventDefault(); optionsMenu(a); break;
+      case 'fd-sort': e.preventDefault(); sortMenu(a); break;
       case 'fd-loadmore': e.preventDefault(); a.disabled = true; a.textContent = 'Loading…'; loadList(true); break;
       case 'fd-read': if (it) setRead(it, !it.read); break;
       case 'fd-star': if (it) setStar(it, !it.starred); break;
