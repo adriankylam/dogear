@@ -1157,8 +1157,5 @@ html[data-shell="ios"][data-home-inline="1"] .sh-wrap > .sh-add { margin-right: 
 /* Home: long words or lines (briefing, alerts) wrap inside their card instead of widening the page (Adrian 18 Dec). */
 .hb-card { overflow-wrap: anywhere; }
 .hb-grid > * { min-width: 0; }
-/* iPhone app Alerts (Adrian 18 Dec): the search box keeps ONE border (the page's input style is cleared off the inner field),
-   and its row leaves room for the Home button instead of running under it. */
-.hw .hw-search input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) { border: 0; background: none; box-shadow: none; padding: 0; border-radius: 0; -webkit-appearance: none; appearance: none; }
+/* iPhone app Alerts (Adrian 18 Dec): the search row ends before the Home button instead of running under it (look unchanged). */
 html[data-shell="ios"][data-home-inline="1"] .hw-only .hw-bar { margin-right: 56px; }
-html[data-shell="ios"][data-home-inline="1"] .hw-only .hw-search { min-height: 44px; border-radius: 10px; }
