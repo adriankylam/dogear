@@ -14,6 +14,10 @@ const fail = (err) => toast(err && err.message ? err.message : 'Something went w
 const errorBox = (err, what) => `<div class="hb-error"><p><b>${esc(what)} can't be shown right now.</b></p><p class="muted small">${esc(err && err.message ? err.message : String(err || ''))}</p>${err && err.code === 'not_set_up' ? '' : '<p><button type="button" class="btn small" data-act="hb-retry">Try again</button></p>'}</div>`;
 const pageBar = (title) => `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb">${title}</span></nav></div>`;
 
+// iPhone app (owner): Feeds has its own Home circle instead of the floating one, which covered
+// the top of the scroll bar. Shown only by app builds that hide the floating button (fabFeeds).
+const homeCirc = () => (document.documentElement.dataset.fabFeeds === '1'
+  ? `<button type="button" class="fd-circ fd-home" data-act="fd-home" aria-label="Home">${ICON.home}</button>` : '');
 const ICON = {
   feeds: '<svg viewBox="0 0 24 24"><path d="M5 5a14 14 0 0 1 14 14M5 10.5a8.5 8.5 0 0 1 8.5 8.5"/><circle cx="6" cy="18" r="1.4"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg>',
@@ -26,6 +30,7 @@ const ICON = {
   checkAll: '<svg viewBox="0 0 24 24"><path d="m3 12.5 4 4L15 8.5M10.5 16.5l1 1L21 8"/></svg>',
   check: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.2 2.6 2.6 4.9-5.2"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>',
   dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="currentColor" stroke="none"/></svg>',
   ring: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg>',
@@ -543,7 +548,7 @@ export function mountFeeds(el, rest = '') {
     const link = (s, label, n, icon = '', cls = '') => `<a class="fd-src${s === stream ? ' on' : ''} ${cls}" href="${listHash(s)}" data-stream="${esc(s)}">${icon}<span>${esc(label)}</span>${n ? `<small>${n}</small>` : ''}</a>`;
     const loose = subs.feeds.filter((f) => !f.folder);
     const seg = PHONE() ? `<div class="fd-ptools fd-src-tools"><span></span><div class="fd-seg fd-float" role="group" aria-label="Show">${[['starred', 'Starred', ICON.star], ['unread', 'Unread', ICON.dot], ['all', 'Everything', ICON.lines]].map(([v, l, ic]) => `<button type="button" data-act="fd-show" data-show="${v}" aria-label="${l}" aria-pressed="${mode === v}"${mode === v ? ' class="on"' : ''}>${ic}</button>`).join('')}</div><span></span></div>` : '';
-    srcEl.innerHTML = `<div class="fd-src-head"><h2>Feeds</h2><button type="button" class="icon-btn" data-act="fd-add" aria-label="Add a feed" title="Add a feed">${ICONS.plus}</button><button type="button" class="icon-btn" data-act="fd-more" aria-label="Feed options">${ICONS.dots}</button></div>
+    srcEl.innerHTML = `<div class="fd-src-head"><h2>Feeds</h2><button type="button" class="icon-btn" data-act="fd-add" aria-label="Add a feed" title="Add a feed">${ICONS.plus}</button><button type="button" class="icon-btn" data-act="fd-more" aria-label="Feed options">${ICONS.dots}</button>${homeCirc()}</div>
       <nav class="fd-smart">${link(mode === 'starred' ? 'starred' : 'all', mode === 'starred' ? 'All starred' : mode === 'unread' ? 'All unread' : 'All articles', totalN, `<span class="fd-ic">${mode === 'starred' ? ICONS.star : ICON.unread}</span>`)}${link('today', 'Today', 0, `<span class="fd-ic">${ICONS.calendar}</span>`)}${link('starred', 'Starred', 0, `<span class="fd-ic">${ICONS.star}</span>`)}</nav>
       <nav class="fd-folders">${subs.folders.map((fo) => `<div class="fd-folder${open[fo.name] ? ' open' : ''}" data-folder="${esc(fo.name)}">
         <div class="fd-folder-row"><button type="button" class="icon-btn tiny fd-twist" data-act="fd-twist" aria-label="Show feeds">${ICONS.chevron}</button>${link(`label/${fo.name}`, fo.name, folderN(fo), '', 'fd-folder-link')}</div>
@@ -616,7 +621,7 @@ export function mountFeeds(el, rest = '') {
     listEl.innerHTML = `<div class="fd-phead"><a class="fd-circ" href="#/feeds/sources" aria-label="Feeds and folders">${ICON.back}</a>
         <div class="fd-ptitle"><b>${esc(title)}</b><small>${esc(feedsState.refreshing ? 'Checking for new articles…' : sub)}</small></div>
         <button type="button" class="fd-circ fd-sort" data-act="fd-sort" aria-label="${sortLabel()}" data-old="${oldest()}">${ICON.sort}</button>
-        <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button></div>
+        <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button>${homeCirc()}</div>
       <div class="fd-ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="fd-ptr-bg" cx="12" cy="12" r="9"/><circle class="fd-ptr-arc" cx="12" cy="12" r="9" pathLength="100"/></svg></div>
       <div class="fd-psearch"${searchOpen ? '' : ' hidden'}><input type="search" placeholder="Search these articles" value="${esc(query)}" aria-label="Search these articles"></div>
       <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty"><p>🎉</p><p>${show === 'unread' ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>
@@ -1032,6 +1037,7 @@ export function mountFeeds(el, rest = '') {
       case 'fd-unread': e.preventDefault(); setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); if (!items()) loadList(); break;
       case 'fd-markall': e.preventDefault(); markAll(); break;
       case 'fd-show': e.preventDefault(); setShow(a.dataset.show); break;
+      case 'fd-home': e.preventDefault(); try { window.webkit.messageHandlers.dogear.postMessage({ type: 'home' }); } catch { location.hash = '#/home'; } break;
       case 'fd-search': { e.preventDefault(); const open = listEl.dataset.search !== '1'; listEl.dataset.search = open ? '1' : ''; if (!open) query = ''; drawList(); if (open) $('.fd-psearch input', listEl).focus(); break; }
       case 'fd-listmenu': e.preventDefault(); optionsMenu(a); break;
       case 'fd-sort': e.preventDefault(); sortMenu(a); break;

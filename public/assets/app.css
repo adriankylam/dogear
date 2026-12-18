@@ -1103,3 +1103,7 @@ html[data-shell="ios"] .fd-row.fd-prow { background: transparent; }
 /* iPhone Alerts tab: alerts only (no Send/Apps/Devices/Settings tabs). */
 .hw-only .hw-tabs { display: none; }
 .hw-host .hw-alert { touch-action: pan-y; will-change: transform; }
+/* iPhone app builds that hide the floating Home button on Feeds: Feeds has its own Home circle,
+   so its headers need no room at the right and the scroll bar is no longer covered. */
+html[data-shell="ios"][data-fab-feeds="1"] :is(.fd-phead, .fd-rtop, .fd-src-head) { padding-right: 12px; }
+.fd-src-head .fd-home { margin-left: 4px; }
