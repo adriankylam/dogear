@@ -205,7 +205,7 @@ struct MainTabs: View {
         }
         // Notes has the house in its toolbar (its own buttons sit where this would float).
         .overlay(alignment: .topTrailing) {
-            if isOwner, tabs.selected != .browse {
+            if isOwner, tabs.selected != .browse, tabs.selected != .feeds {
                 HomeButton().padding(.top, 4).padding(.trailing, 12)
             }
         }

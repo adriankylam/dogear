@@ -14,6 +14,10 @@ const fail = (err) => toast(err && err.message ? err.message : 'Something went w
 const errorBox = (err, what) => `<div class="hb-error"><p><b>${esc(what)} can't be shown right now.</b></p><p class="muted small">${esc(err && err.message ? err.message : String(err || ''))}</p>${err && err.code === 'not_set_up' ? '' : '<p><button type="button" class="btn small" data-act="hb-retry">Try again</button></p>'}</div>`;
 const pageBar = (title) => `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb">${title}</span></nav></div>`;
 
+// iPhone app (owner): Feeds has its own Home circle instead of the floating one, which covered
+// the top of the scroll bar. Shown only by app builds that hide the floating button (fabFeeds).
+const homeCirc = () => (document.documentElement.dataset.fabFeeds === '1'
+  ? `<button type="button" class="fd-circ fd-home" data-act="fd-home" aria-label="Home">${ICON.home}</button>` : '');
 const ICON = {
   feeds: '<svg viewBox="0 0 24 24"><path d="M5 5a14 14 0 0 1 14 14M5 10.5a8.5 8.5 0 0 1 8.5 8.5"/><circle cx="6" cy="18" r="1.4"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg>',
@@ -26,6 +30,7 @@ const ICON = {
   checkAll: '<svg viewBox="0 0 24 24"><path d="m3 12.5 4 4L15 8.5M10.5 16.5l1 1L21 8"/></svg>',
   check: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.2 2.6 2.6 4.9-5.2"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>',
   dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5" fill="currentColor" stroke="none"/></svg>',
   ring: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/></svg>',
@@ -75,7 +80,7 @@ export function departuresHtml(b) {
     return `<div class="hb-dep-stop"><p class="hb-dep-h"><span class="hb-dep-mode m-${esc(s.mode)}">${esc(DEP_MODE[s.mode] || s.mode)}</span> ${esc(s.name || 'Stop')}${s.toward ? ` <span class="muted">· to ${esc(s.toward === 'city' ? 'City' : s.toward)}</span>` : ''}</p>${rows}</div>`;
   }).join('');
   const dis = (b.disruptions || []).map((d) => `${d.url ? `<a class="hb-dep-dis${d.planned ? ' planned' : ''}" href="${esc(d.url)}" target="_blank" rel="noopener">` : `<div class="hb-dep-dis${d.planned ? ' planned' : ''}">`}<b>${esc((d.lines || []).join(', ') || 'PTV')}</b> ${d.planned ? `Planned${d.from ? ` ${esc(depClock(d.from))}` : ''}: ` : ''}${esc(d.title)}${d.url ? '</a>' : '</div>'}`).join('');
-  return `${stops}${dis ? `<p class="hb-dep-h">Disruptions</p>${dis}` : ''}<p class="muted tiny">${b.stale ? 'Not live right now · ' : ''}Data: Public Transport Victoria (CC BY 4.0). Stops are set in Settings on adrianlam.com.</p>`;
+  return `${stops}${dis ? `<p class="hb-dep-h">Disruptions</p>${dis}` : ''}<p class="muted tiny">${b.stale ? 'Not live right now · ' : ''}Stops are set in Settings on adrianlam.com.</p>`;
 }
 
 // ----- Heads-up banner and the air/UV/fire line (adrianlam.com's headsUp() and local()) -----
@@ -150,10 +155,10 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
           <div class="hb-hours">${(w.hours || []).map((x) => `<div><small>${esc(x.at)}</small><span>${WX(x.code, x.day)}</span><b>${x.temp}°</b>${x.rain ? `<small class="hb-rain">${x.rain}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>
           <div class="hb-local-host">${localHtml(heads)}</div>
           <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min}°</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
-          <p class="muted tiny">${esc(w.source || '')}</p></section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
+</section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
         <section class="hb-card hb-deps"><h2>Departures</h2><div class="hb-deps-host">${departuresHtml(deps)}</div></section>
         ${meals ? `<section class="hb-card hb-meals"><h2><a href="#/shop">Meals</a></h2><ul class="hb-list">${meals.meals.length ? meals.meals.map((m) => `<li><span class="hb-tag">${esc(MEAL_DAY(m.day, meals.today))} ${esc(m.type)}</span> ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a>` : esc(m.title)}${m.totalMin ? ` <small class="muted">${m.totalMin} min</small>` : ''}</li>`).join('') : '<li class="muted">Nothing planned for the next few days.</li>'}</ul></section>` : ''}
-        ${parcels && parcels.parcels.length ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}</h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${p.url ? '</a>' : '</span>'}</li>`).join('') || '<li class="muted">Everything has arrived.</li>'}</ul></section>` : ''}
+        ${parcels && parcels.parcels ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}<button type="button" class="hb-add" data-act="hb-parcel-add" aria-label="Add a parcel" title="Add a parcel">+</button></h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${p.url ? '</a>' : '</span>'}</li>`).join('') || `<li class="muted">${parcels.parcels.length ? 'Everything has arrived.' : 'Nothing on the way.'}</li>`}</ul></section>` : ''}
         ${down.length ? `<section class="hb-card hb-down"><h2>Down</h2><ul class="hb-list">${down.map((x) => `<li>🔴 ${esc(x.host || x.name || '')}</li>`).join('')}</ul></section>` : ''}
       </div>
       <p class="muted tiny hb-updated">Updated ${relTime(Date.parse(d.updated) || Date.now())} · <button type="button" class="linkish" data-act="hb-refresh">Refresh</button></p>`;
@@ -208,7 +213,19 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
     if (a.dataset.act === 'hb-refresh') { e.preventDefault(); load(true); loadDeps(); loadHeads(); toast('Refreshing…'); }
     if (a.dataset.act === 'hb-retry') { e.preventDefault(); load(true); }
     if (a.dataset.act === 'hb-wx') e.preventDefault();
+    if (a.dataset.act === 'hb-parcel-add') { e.preventDefault(); addParcel(); }
   };
+  // Deliveries card: add a parcel to Paws Parcels (tracking number, then an optional name).
+  async function addParcel() {
+    const number = await promptDialog('Add a parcel', { placeholder: 'Tracking number', ok: 'Next', label: 'Tracking number' });
+    if (!number || !number.trim()) return;
+    const name = await promptDialog('Name (optional)', { placeholder: 'e.g. New shoes', ok: 'Add', label: 'Name' });
+    if (name === null || name === undefined) return;
+    try {
+      await api('POST', '/api/v1/hub/parcels/add', { number: number.trim(), name: name.trim() });
+      toast('Parcel added'); load(true);
+    } catch (err) { toast(err.message || 'Could not add the parcel'); }
+  }
   el.addEventListener('click', onClick);
   const timer = setInterval(() => { if (document.visibilityState === 'visible') { load(); loadHeads(); } }, 5 * 60e3);
   // Departures: fetched every minute while visible; the minutes tick every 15 seconds in between.
@@ -543,7 +560,7 @@ export function mountFeeds(el, rest = '') {
     const link = (s, label, n, icon = '', cls = '') => `<a class="fd-src${s === stream ? ' on' : ''} ${cls}" href="${listHash(s)}" data-stream="${esc(s)}">${icon}<span>${esc(label)}</span>${n ? `<small>${n}</small>` : ''}</a>`;
     const loose = subs.feeds.filter((f) => !f.folder);
     const seg = PHONE() ? `<div class="fd-ptools fd-src-tools"><span></span><div class="fd-seg fd-float" role="group" aria-label="Show">${[['starred', 'Starred', ICON.star], ['unread', 'Unread', ICON.dot], ['all', 'Everything', ICON.lines]].map(([v, l, ic]) => `<button type="button" data-act="fd-show" data-show="${v}" aria-label="${l}" aria-pressed="${mode === v}"${mode === v ? ' class="on"' : ''}>${ic}</button>`).join('')}</div><span></span></div>` : '';
-    srcEl.innerHTML = `<div class="fd-src-head"><h2>Feeds</h2><button type="button" class="icon-btn" data-act="fd-add" aria-label="Add a feed" title="Add a feed">${ICONS.plus}</button><button type="button" class="icon-btn" data-act="fd-more" aria-label="Feed options">${ICONS.dots}</button></div>
+    srcEl.innerHTML = `<div class="fd-src-head"><h2>Feeds</h2><button type="button" class="icon-btn" data-act="fd-add" aria-label="Add a feed" title="Add a feed">${ICONS.plus}</button><button type="button" class="icon-btn" data-act="fd-more" aria-label="Feed options">${ICONS.dots}</button>${homeCirc()}</div>
       <nav class="fd-smart">${link(mode === 'starred' ? 'starred' : 'all', mode === 'starred' ? 'All starred' : mode === 'unread' ? 'All unread' : 'All articles', totalN, `<span class="fd-ic">${mode === 'starred' ? ICONS.star : ICON.unread}</span>`)}${link('today', 'Today', 0, `<span class="fd-ic">${ICONS.calendar}</span>`)}${link('starred', 'Starred', 0, `<span class="fd-ic">${ICONS.star}</span>`)}</nav>
       <nav class="fd-folders">${subs.folders.map((fo) => `<div class="fd-folder${open[fo.name] ? ' open' : ''}" data-folder="${esc(fo.name)}">
         <div class="fd-folder-row"><button type="button" class="icon-btn tiny fd-twist" data-act="fd-twist" aria-label="Show feeds">${ICONS.chevron}</button>${link(`label/${fo.name}`, fo.name, folderN(fo), '', 'fd-folder-link')}</div>
@@ -616,7 +633,7 @@ export function mountFeeds(el, rest = '') {
     listEl.innerHTML = `<div class="fd-phead"><a class="fd-circ" href="#/feeds/sources" aria-label="Feeds and folders">${ICON.back}</a>
         <div class="fd-ptitle"><b>${esc(title)}</b><small>${esc(feedsState.refreshing ? 'Checking for new articles…' : sub)}</small></div>
         <button type="button" class="fd-circ fd-sort" data-act="fd-sort" aria-label="${sortLabel()}" data-old="${oldest()}">${ICON.sort}</button>
-        <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button></div>
+        <button type="button" class="fd-circ" data-act="fd-search" aria-label="Search">${ICON.search}</button>${homeCirc()}</div>
       <div class="fd-ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="fd-ptr-bg" cx="12" cy="12" r="9"/><circle class="fd-ptr-arc" cx="12" cy="12" r="9" pathLength="100"/></svg></div>
       <div class="fd-psearch"${searchOpen ? '' : ' hidden'}><input type="search" placeholder="Search these articles" value="${esc(query)}" aria-label="Search these articles"></div>
       <div class="fd-items">${!L ? '<p class="muted fd-pad">Loading…</p>' : list.length ? rows + (L.more && !q ? `<p class="muted small fd-end fd-more-auto">Loading more…</p>${restHtml(L)}` : '<p class="muted small fd-end">That\'s everything.</p>') : q ? '<p class="muted fd-pad">Nothing matches.</p>' : `<div class="fd-empty"><p>🎉</p><p>${show === 'unread' ? 'All caught up.' : 'Nothing here yet.'}</p></div>`}</div>
@@ -853,16 +870,17 @@ export function mountFeeds(el, rest = '') {
   // ----- actions -----
   const go = (s, id) => { location.hash = `#/feeds/s/${encodeURIComponent(s)}${id ? `/a/${id}` : ''}`; };
   const step = (d) => { const { prev, next, list } = neighbours(); const t = d > 0 ? (articleId ? next : list[0]) : prev; if (t) go(stream, t.id); };
+  // Marks only the articles loaded in the list (and matching a search), not ones further down
+  // that haven't loaded yet (Adrian, 18 Dec).
   async function markAll() {
     const L = items();
-    if (!(await (PHONE() ? sheetConfirm('Please confirm', 'Mark all items as read?', 'Mark all read') : confirmDialog(`Mark all of “${STREAM_NAME(stream)}” as read?`, 'Everything up to now in this list is marked read.', { ok: 'Mark all read' })))) return;
-    const s = stream === 'today' ? 'all' : stream;
-    if (stream === 'today' && L) { await markMany(L.items, true); }
-    else {
-      try { await api('POST', '/api/v1/feeds/mark-all', { s, before: Date.now() }); } catch (err) { fail(err); return; }
-      if (L) for (const i of L.items) if (!i.read) { i.read = true; }
-      await loadSubs(true).catch(() => {});
-    }
+    const q = query.trim().toLowerCase();
+    const shown = L ? L.items.filter((it) => !it.read && (!q || `${it.title} ${it.snippet || ''} ${it.feedTitle}`.toLowerCase().includes(q))) : [];
+    if (!shown.length) { toast('Nothing unread here'); return; }
+    const what = `${shown.length} ${shown.length === 1 ? 'item' : 'items'}`;
+    if (!(await (PHONE() ? sheetConfirm('Please confirm', `Mark these ${what} as read?`, 'Mark read') : confirmDialog(`Mark the ${what} shown as read?`, 'Only the articles loaded in this list are marked read.', { ok: 'Mark read' })))) return;
+    await markMany(shown, true);
+    await loadSubs(true).catch(() => {});
     drawSources(); drawList();
   }
   async function addFeed() {
@@ -1032,6 +1050,7 @@ export function mountFeeds(el, rest = '') {
       case 'fd-unread': e.preventDefault(); setPref('unreadOnly', !pref('unreadOnly', true)); drawList(); if (!items()) loadList(); break;
       case 'fd-markall': e.preventDefault(); markAll(); break;
       case 'fd-show': e.preventDefault(); setShow(a.dataset.show); break;
+      case 'fd-home': e.preventDefault(); try { window.webkit.messageHandlers.dogear.postMessage({ type: 'home' }); } catch { location.hash = '#/home'; } break;
       case 'fd-search': { e.preventDefault(); const open = listEl.dataset.search !== '1'; listEl.dataset.search = open ? '1' : ''; if (!open) query = ''; drawList(); if (open) $('.fd-psearch input', listEl).focus(); break; }
       case 'fd-listmenu': e.preventDefault(); optionsMenu(a); break;
       case 'fd-sort': e.preventDefault(); sortMenu(a); break;
