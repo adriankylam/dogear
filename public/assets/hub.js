@@ -1009,6 +1009,16 @@ export function mountFeeds(el, rest = '') {
     if (!(await (PHONE() ? sheetConfirm('Please confirm', `Mark these ${what} as read?`, 'Mark read') : confirmDialog(`Mark the ${what} shown as read?`, 'Only the articles loaded in this list are marked read.', { ok: 'Mark read' })))) return;
     await markMany(shown, true);
     await loadSubs(true).catch(() => {});
+    // Unread list (Adrian, 18 Dec): the read articles leave the screen, then the unread ones not yet
+    // loaded are fetched and shown from the top (or a caught-up line when there are none).
+    if (unreadOnly()) {
+      const cur = items();
+      if (cur) cur.items = cur.items.filter((it) => !it.read);
+      listEl.scrollTo({ top: 0 });
+      drawSources(); drawList();
+      await loadList();
+      return;
+    }
     drawSources(); drawList();
   }
   async function addFeed() {
