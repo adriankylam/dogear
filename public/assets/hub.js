@@ -1,5 +1,5 @@
 // Home, Feeds and Shopping: the owner's dashboard, Paws feeds (Reeder-style reader) and
-// Chow's shopping lists, inside Dogear. Data comes from Dogear's own server (src/hub.js),
+// Rover's shopping lists, inside Dogear. Data comes from Dogear's own server (src/hub.js),
 // which reads Kennel, Paws and Chow over service bindings.
 import { esc } from '/share/render.js';
 import { api } from './store.js';
@@ -1146,7 +1146,7 @@ export function mountFeeds(el, rest = '') {
 }
 
 // ======================================================================
-// Shopping (Chow's lists)
+// Shopping (Rover's lists)
 // ======================================================================
 export function mountShop(el, rest = '') {
   let alive = true;
@@ -1160,7 +1160,7 @@ export function mountShop(el, rest = '') {
   function drawPicker() {
     wrap.innerHTML = `<div class="sh-head"><h1>Shopping</h1></div>
       <ul class="sh-lists">${lists.map((l) => `<li><a href="#/shop/${esc(l.id)}"><b>${esc(l.name)}</b><small class="muted">${esc(l.household || '')}</small><span class="sh-open">${l.open || ''}</span></a></li>`).join('') || '<li class="muted">No lists yet. Make one in Chow.</li>'}</ul>
-      <p class="small"><a href="https://chow.adrianlam.com/#/lists" target="_blank" rel="noopener">Open Chow ↗</a></p>`;
+      <p class="small"><a href="https://rover.adrianlam.com/#/lists" target="_blank" rel="noopener">Open Rover ↗</a></p>`;
   }
   function draw() {
     if (!data) return;
@@ -1171,7 +1171,7 @@ export function mountShop(el, rest = '') {
     const order = [...(data.aisles || []), ...[...groups.keys()].filter((a) => !(data.aisles || []).includes(a))].filter((a) => groups.has(a));
     const row = (i) => `<li class="sh-item${i.checked ? ' done' : ''}" data-id="${esc(i.id)}"><label><input type="checkbox" ${i.checked ? 'checked' : ''} data-act="sh-tick"><span><span class="sh-text">${esc(i.text)}</span>${i.note ? ` <small class="muted">${esc(i.note)}</small>` : ''}</span></label><button type="button" class="icon-btn tiny sh-del" data-act="sh-del" aria-label="Remove">${ICONS.close}</button></li>`;
     wrap.innerHTML = `<div class="sh-head">${lists && lists.length > 1 ? `<a class="icon-btn" href="#/shop" data-act="sh-all" data-back aria-label="All lists">${ICONS.back}</a>` : ''}<h1>${esc(data.list.name)}</h1><span class="de-grow"></span>
-        <a class="icon-btn" href="${esc(data.list.url || 'https://chow.adrianlam.com/#/lists')}" target="_blank" rel="noopener" aria-label="Open in Chow" title="Open in Chow">${ICONS.open}</a></div>
+        <a class="icon-btn" href="${esc(data.list.url || 'https://rover.adrianlam.com/#/lists')}" target="_blank" rel="noopener" aria-label="Open in Rover" title="Open in Rover">${ICONS.open}</a></div>
       <form class="sh-add" data-act="sh-add"><input type="text" name="t" placeholder="Add an item, e.g. 2 kg potatoes" autocomplete="off" enterkeyhint="done" aria-label="Add an item"><button type="submit" class="btn primary small">Add</button></form>
       ${data.list.recipes && data.list.recipes.length ? `<p class="muted small sh-recipes">For: ${data.list.recipes.map(esc).join(', ')}</p>` : ''}
       ${order.map((a) => `<section class="sh-aisle"><h2>${esc(a)}</h2><ul>${groups.get(a).map(row).join('')}</ul></section>`).join('') || '<p class="muted">Nothing to buy. 🎉</p>'}
