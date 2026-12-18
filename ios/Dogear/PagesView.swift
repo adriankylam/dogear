@@ -69,6 +69,24 @@ struct PagesView: View {
                         if hits.isEmpty { Text("No page titles match").foregroundStyle(.secondary).listRowBackground(Color(uiColor: .dogearBackground)) }
                     }
                 } else {
+                    Section {
+                        if spaces.count > 1 {
+                            Menu {
+                                ForEach(spaces) { sp in
+                                    Button { chosenSpace = sp.id } label: {
+                                        if sp.id == space { Label("\(sp.symbol) \(sp.label)", systemImage: "checkmark") } else { Text("\(sp.symbol) \(sp.label)") }
+                                    }
+                                }
+                            } label: {
+                                actionLabel(icon: Text(spaceInfo?.symbol ?? "•"), title: "\(spaceInfo?.label ?? "Space") ▾")
+                            }
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                            .listRowBackground(Color(uiColor: .dogearBackground))
+                            .listRowSeparatorTint(Color(uiColor: .miniLine))
+                        }
+                        actionRow(icon: Image(systemName: "square.and.pencil"), title: "New note") { capturing = true }
+                        actionRow(icon: Image(systemName: "plus.circle"), title: "New task") { addingTask = true }
+                    }
                     Section(header: SectionHead(title: "Tasks")) {
                         // My tasks and the Inbox are tabs; the rest of the task screens are here.
                         linkRow("#/tasks/filters", icon: Image(systemName: "line.3.horizontal.decrease.circle"), title: "Filters and labels")
@@ -84,7 +102,11 @@ struct PagesView: View {
                         Section(header: SectionHead(title: "Recent")) { ForEach(Array(recent)) { row($0) } }
                     }
                     Section(header: SectionHead(title: "Notes")) {
+                        // Pages with sub-pages are drawn by OutlineGroup itself, so give its rows the app
+                        // background too (they were black in dark mode).
                         OutlineGroup(tree, children: \.children) { node in row(node.page) }
+                            .listRowBackground(Color(uiColor: .dogearBackground))
+                            .listRowSeparatorTint(Color(uiColor: .miniLine))
                         if stored.pages.isEmpty {
                             Text(problem == nil ? "Loading…" : "No pages yet").foregroundStyle(.secondary)
                                 .listRowBackground(Color(uiColor: .dogearBackground))
@@ -171,10 +193,12 @@ struct PagesView: View {
     }
 
     /// Find box, then round buttons: switch space (if more than one), new note, new task, Home.
+    /// Same as the web tabs' top bar (Adrian, 18 Dec): the first row beside the 44 pt round Home button,
+    /// nothing else. Here the first row is the find box.
     private var topRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             if !isOwner { SettingsGear() }
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color(uiColor: .miniMuted))
                 TextField("Find a page", text: $query)
                     .textInputAutocapitalization(.never)
@@ -184,27 +208,14 @@ struct PagesView: View {
                         .buttonStyle(.plain).accessibilityLabel("Clear")
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
+            .padding(.horizontal, 14)
+            .frame(height: 42)
             .font(.system(size: 16))
+            .foregroundStyle(Color(uiColor: .miniText))
             .background(Color(uiColor: .miniSurface), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(uiColor: .miniLine), lineWidth: 1))
-            if spaces.count > 1 {
-                Menu {
-                    ForEach(spaces) { sp in
-                        Button { chosenSpace = sp.id } label: {
-                            if sp.id == space { Label("\(sp.symbol) \(sp.label)", systemImage: "checkmark") } else { Text("\(sp.symbol) \(sp.label)") }
-                        }
-                    }
-                } label: { RoundIcon(text: spaceInfo?.symbol ?? "•") }
-                .accessibilityLabel("Space: \(spaceInfo?.label ?? "")")
-            }
-            Button { capturing = true } label: { RoundIcon(system: "square.and.pencil") }
-                .buttonStyle(.plain).accessibilityLabel("New note")
-            Button { addingTask = true } label: { RoundIcon(system: "plus") }
-                .buttonStyle(.plain).accessibilityLabel("New task")
             if isOwner {
-                Button { TabState.shared.openHome() } label: { RoundIcon(system: "house") }
+                Button { TabState.shared.openHome() } label: { WebHomeButton() }
                     .buttonStyle(.plain).accessibilityLabel("Home")
             }
         }
@@ -218,6 +229,24 @@ struct PagesView: View {
         linkRow(p.id, icon: Text(p.icon?.isEmpty == false ? p.icon! : (p.kind == "db" ? "🗂️" : "📄")), title: p.displayTitle)
     }
 
+    private func actionLabel(icon: some View, title: String) -> some View {
+        HStack(spacing: 12) {
+            icon.font(.system(size: 17)).foregroundStyle(Color(uiColor: .miniMuted)).frame(width: 24)
+            Text(title).font(.system(size: 16)).foregroundStyle(Color(uiColor: .miniText)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    private func actionRow(icon: some View, title: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) { actionLabel(icon: icon, title: title) }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowBackground(Color(uiColor: .dogearBackground))
+            .listRowSeparatorTint(Color(uiColor: .miniLine))
+    }
+
     /// One row as the web tabs draw it: 16 pt text, thin rule, no chevron, no grey press highlight.
     private func linkRow(_ route: String, icon: some View, title: String) -> some View {
         Button { path.append(route) } label: {
@@ -226,10 +255,11 @@ struct PagesView: View {
                 Text(title).font(.system(size: 16)).foregroundStyle(Color(uiColor: .miniText)).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 4)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
         .listRowBackground(Color(uiColor: .dogearBackground))
         .listRowSeparatorTint(Color(uiColor: .miniLine))
     }
@@ -277,5 +307,30 @@ struct RoundIcon: View {
         .background(Circle().fill(Color(uiColor: .miniSurface)))
         .overlay(Circle().stroke(Color(uiColor: .miniLine), lineWidth: 1))
         .contentShape(Circle())
+    }
+}
+
+/// The web tabs' Home button exactly: 44 pt circle, surface fill, thin ring, outline house drawn from the
+/// same path as the web icon (M4 11.5 12 5l8 6.5M6.5 10v9h11v-9, 24-unit box, 1.8 stroke).
+struct WebHomeButton: View {
+    var body: some View {
+        WebHouse()
+            .stroke(Color(uiColor: .miniText), style: StrokeStyle(lineWidth: 1.8 * 22 / 24, lineCap: .round, lineJoin: .round))
+            .frame(width: 22, height: 22)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(Color(uiColor: .miniSurface)))
+            .overlay(Circle().stroke(Color(uiColor: .miniLine), lineWidth: 1))
+            .contentShape(Circle())
+    }
+}
+
+private struct WebHouse: Shape {
+    func path(in r: CGRect) -> Path {
+        let k = r.width / 24
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * k, y: r.minY + y * k) }
+        var p = Path()
+        p.move(to: pt(4, 11.5)); p.addLine(to: pt(12, 5)); p.addLine(to: pt(20, 11.5))
+        p.move(to: pt(6.5, 10)); p.addLine(to: pt(6.5, 19)); p.addLine(to: pt(17.5, 19)); p.addLine(to: pt(17.5, 10))
+        return p
     }
 }
