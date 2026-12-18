@@ -110,6 +110,11 @@ struct PagesView: View {
             .refreshable { await refresh() }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    // The other tabs have this as a floating button; here it joins the toolbar.
+                    if isOwner {
+                        Button { TabState.shared.openHome() } label: { Image(systemName: "house") }
+                            .accessibilityLabel("Home")
+                    }
                     Button { capturing = true } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("New note")
                     Button { addingTask = true } label: { Image(systemName: "plus.circle.fill") }

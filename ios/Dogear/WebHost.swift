@@ -42,19 +42,25 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         webView.evaluateJavaScript(Self.themeJS(mode) + " try { if (window.MiniTheme) MiniTheme.set('\(mode)'); } catch (e) {}")
     }
 
-    private func makeWebView() -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(assets, forURLScheme: Self.scheme)
-        config.websiteDataStore = .default()
-        let controller = WKUserContentController()
+    /// Scripts that run before the page's own: it's inside the app, its light or dark, and
+    /// anything else the signed-in person needs (the Home button's room, for the owner).
+    private func installScripts(extra: String = "") {
+        let controller = webView.configuration.userContentController
         // Tell the page it's inside the app before any of its scripts run.
         controller.addUserScript(WKUserScript(
-            source: "document.documentElement.dataset.shell = 'ios';",
+            source: "document.documentElement.dataset.shell = 'ios';" + extra,
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // Light or dark comes from the iPhone (or the app's own Appearance setting), never from a
         // choice saved in the web pages.
         controller.addUserScript(WKUserScript(
             source: Self.themeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    private func makeWebView() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(assets, forURLScheme: Self.scheme)
+        config.websiteDataStore = .default()
+        let controller = WKUserContentController()
         controller.add(self, name: "dogear")
         config.userContentController = controller
         let view = WKWebView(frame: .zero, configuration: config)
@@ -81,6 +87,10 @@ final class WebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assets.link = link
         if !loaded {
             loaded = true
+            // The owner has the floating Home button: web screens leave room for it at the top right.
+            let fab = link.token.hasPrefix("dg1_") ? "document.documentElement.dataset.fab = 'home';" : "delete document.documentElement.dataset.fab;"
+            webView.configuration.userContentController.removeAllUserScripts()
+            installScripts(extra: fab)
             webView.load(URLRequest(url: Self.url(for: route)))
         }
     }
@@ -184,7 +194,7 @@ struct EditorView: UIViewRepresentable {
 
     func updateUIView(_ host: UIView, context: Context) {
         guard let link = session.link else { return }
-        let active = tabs.selected == tab
+        let active = tabs.showing == tab
         defer { context.coordinator.active = active }
         guard active else { return }
         let web = WebHost.shared

@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The app's tabs. For the owner: Home (the dashboard), My tasks, Alerts (Howl), Feeds (Paws),
-/// Shopping (Chow's lists) and Notes. The Inbox is a row at the top of My tasks. People invited to a shared space
-/// get My tasks, Inbox and Notes (Home, Feeds and Shopping are the owner's own).
+/// The app's tabs. For the owner: My tasks, Alerts (Howl), Feeds (Paws), Shopping (Chow's lists)
+/// and Notes. Home (the dashboard) is not a tab: a floating house button at the top of the screen
+/// opens it as a sheet (HomeButton). The Inbox is a row at the top of My tasks. People invited to a
+/// shared space get My tasks, Inbox and Notes (Home, Feeds and Shopping are the owner's own).
 /// Web screens have no back button: the tab bar moves between them, and a swipe in from the left
 /// edge goes back a screen (public/assets/swipeback.js). The order is set in Settings.
 enum AppTab: String, Hashable, Identifiable {
@@ -48,10 +49,11 @@ enum AppTab: String, Hashable, Identifiable {
 
 /// The tab bar's order and which tabs show, set in Settings > Tabs and kept on this iPhone as
 /// "home,tasks,-feeds,..." (a leading "-" hides that tab). Tabs this person doesn't have are left
-/// out; tabs missing from the saved order go at the end, shown (Alerts, added later, goes after
-/// My tasks). Settings can't be hidden.
+/// out (so "home", saved before Home moved to the floating button, is dropped); tabs missing from
+/// the saved order go at the end, shown (Alerts, added later, goes after My tasks). Settings can't
+/// be hidden.
 enum TabLayout {
-    static let owner: [AppTab] = [.home, .tasks, .alerts, .feeds, .shop, .browse, .settings]
+    static let owner: [AppTab] = [.tasks, .alerts, .feeds, .shop, .browse, .settings]
     static let member: [AppTab] = [.tasks, .inbox, .browse, .settings]
 
     /// Every tab this person has, in order, with whether it shows.
@@ -86,6 +88,63 @@ enum TabLayout {
 final class TabState: ObservableObject {
     static let shared = TabState()
     @Published var selected: AppTab = .tasks
+    /// The Home sheet is up (the floating house button, or a start screen / link to Home).
+    @Published var showHome = false
+    /// The Home sheet holds the shared web view. Set as the sheet opens and cleared once it has
+    /// gone, so the web view stays in the sheet while it slides away.
+    @Published var homeActive = false
+    /// The screen the Home sheet opens on ("#/home", or an alert when the Alerts tab is off).
+    @Published var homeRoute = AppTab.home.route
+
+    /// The tab whose screen holds the shared web view now.
+    var showing: AppTab { homeActive ? .home : selected }
+
+    func openHome(_ route: String = AppTab.home.route) {
+        homeRoute = route
+        homeActive = true
+        showHome = true
+    }
+}
+
+/// The floating Home button at the top right of the screen (owner only). Web screens leave room
+/// for it (html[data-fab="home"] in app.css); the Notes tab has it in its toolbar instead, beside
+/// its own buttons.
+struct HomeButton: View {
+    var body: some View {
+        Button { TabState.shared.openHome() } label: {
+            Image(systemName: "house")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08)))
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Home")
+    }
+}
+
+/// Home (the dashboard) in a sheet: swipe down or tap Done to go back to the tab underneath.
+struct HomeSheet: View {
+    @ObservedObject private var tabs = TabState.shared
+    var body: some View {
+        EditorView(route: tabs.homeRoute, tab: .home)
+            .background(Color(uiColor: .dogearBackground))
+            .ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .topTrailing) {
+                Button { tabs.showHome = false } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Home")
+                .padding(.top, 10).padding(.trailing, 14)
+            }
+            .presentationDragIndicator(.visible)
+    }
 }
 
 struct MainTabs: View {
@@ -117,6 +176,15 @@ struct MainTabs: View {
                     .tag(tab)
             }
         }
+        // Notes has the house in its toolbar (its own buttons sit where this would float).
+        .overlay(alignment: .topTrailing) {
+            if isOwner, tabs.selected != .browse {
+                HomeButton().padding(.top, 4).padding(.trailing, 12)
+            }
+        }
+        .sheet(isPresented: $tabs.showHome, onDismiss: { tabs.homeActive = false }) {
+            HomeSheet().environmentObject(session)
+        }
         .onAppear {
             guard !started else { return }
             started = true
@@ -125,7 +193,9 @@ struct MainTabs: View {
             let shown = TabLayout.order(tabOrder, owner: isOwner)
             let pick: (AppTab) -> Void = { tabs.selected = shown.contains($0) ? $0 : (shown.first ?? .tasks) }
             switch StartScreen(rawValue: start) ?? .standard {
-            case .home: pick(isOwner ? .home : .tasks)
+            case .home:
+                pick(.tasks)
+                if isOwner { tabs.openHome() }
             case .today: pick(.tasks)
             case .inbox: showInbox()
             case .feeds: pick(isOwner ? .feeds : .tasks)
@@ -167,17 +237,23 @@ struct MainTabs: View {
     /// (PagesView takes those).
     private func open(_ route: String?) {
         guard let route else { return }
+        if route != "#/home", !route.hasPrefix("#/alerts") { tabs.showHome = false }
         if route == "#/tasks" || route.hasPrefix("#/tasks/today") || route.hasPrefix("#/tasks/upcoming") {
             tabs.selected = .tasks; session.openRoute = nil
         } else if route == "#/tasks/inbox" {
             showInbox(); session.openRoute = nil
         } else if isOwner, route == "#/home" {
-            tabs.selected = .home; session.openRoute = nil
+            tabs.openHome(); session.openRoute = nil
         } else if isOwner, route.hasPrefix("#/alerts") {
-            // Howl alerts have their own tab; if it's switched off, Home shows them.
-            let own = TabLayout.order(tabOrder, owner: true).contains(.alerts)
-            tabs.selected = own ? .alerts : .home; session.openRoute = nil
-            if !own || route != "#/alerts" { DispatchQueue.main.async { WebHost.shared.show(route: route) } }
+            // Howl alerts have their own tab; if it's switched off, the Home sheet shows them.
+            session.openRoute = nil
+            if TabLayout.order(tabOrder, owner: true).contains(.alerts) {
+                tabs.showHome = false
+                tabs.selected = .alerts
+                if route != "#/alerts" { DispatchQueue.main.async { WebHost.shared.show(route: route) } }
+            } else {
+                tabs.openHome(route)
+            }
         } else if isOwner, route.hasPrefix("#/feeds") {
             tabs.selected = .feeds; session.openRoute = nil
             if route != "#/feeds" { DispatchQueue.main.async { WebHost.shared.show(route: route) } }

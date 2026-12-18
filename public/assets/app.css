@@ -710,6 +710,9 @@ html[data-shell="ios"] .tk-up { display: inline-block; }
 
 /* ---------- Home, Feeds and Shopping (public/assets/hub.js) ---------- */
 html[data-shell="ios"] .de-pagebar.hb-pagebar { display: none; }
+/* The iPhone app's floating Home button (owner only) sits at the top right: leave it room. */
+html[data-shell="ios"][data-fab="home"] :is(.tk-head, .sh-head, .hw-tabs) { margin-right: 52px; }
+html[data-shell="ios"][data-fab="home"] :is(.fd-phead, .fd-rtop, .fd-src-head, .fd-list-head, .fd-reader-bar) { padding-right: 60px; }
 .hb-nav-ic { display: inline-grid; width: 18px; height: 18px; }
 .hb-nav-ic svg, .de-hub-nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .hb-host { height: 100%; display: flex; flex-direction: column; min-height: 0; }
