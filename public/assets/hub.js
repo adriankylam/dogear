@@ -1419,7 +1419,7 @@ export function mountShop(el, rest = '') {
 
   function drawPicker() {
     wrap.innerHTML = `<div class="sh-head"><h1>Shopping</h1></div>
-      <ul class="sh-lists">${lists.map((l) => `<li><a href="#/shop/${esc(l.id)}"><b>${esc(l.name)}</b><small class="muted">${esc(l.household || '')}</small><span class="sh-open">${l.open || ''}</span></a></li>`).join('') || '<li class="muted">No lists yet. Make one in Chow.</li>'}</ul>
+      <ul class="sh-lists">${lists.map((l) => `<li><a href="#/shop/${esc(l.id)}"><b>${esc(l.name)}</b><small class="muted">${esc(l.household || '')}</small><span class="sh-open">${l.open || ''}</span></a></li>`).join('') || '<li class="muted">No lists yet. Make one in Satchel.</li>'}</ul>
       <p class="small"><a href="https://satchel.adrianlam.com/#/lists" target="_blank" rel="noopener">Open Satchel ↗</a></p>`;
   }
   function draw() {
