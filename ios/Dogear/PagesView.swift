@@ -109,6 +109,10 @@ struct PagesView: View {
             .searchable(text: $query, prompt: "Find a page")
             .refreshable { await refresh() }
             .toolbar {
+                // Invited people have no Home sheet, so Settings' small gear lives here for them.
+                if !isOwner {
+                    ToolbarItem(placement: .topBarLeading) { SettingsGear() }
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     // The other tabs have this as a floating button; here it joins the toolbar.
                     if isOwner {

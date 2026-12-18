@@ -48,13 +48,14 @@ enum AppTab: String, Hashable, Identifiable {
 }
 
 /// The tab bar's order and which tabs show, set in Settings > Tabs and kept on this iPhone as
-/// "home,tasks,-feeds,..." (a leading "-" hides that tab). Tabs this person doesn't have are left
-/// out (so "home", saved before Home moved to the floating button, is dropped); tabs missing from
-/// the saved order go at the end, shown (Alerts, added later, goes after My tasks). Settings can't
-/// be hidden.
+/// "tasks,-feeds,..." (a leading "-" hides that tab). Tabs this person doesn't have are left
+/// out (so "home" and "settings", saved before Home and Settings left the tab bar, are dropped);
+/// tabs missing from the saved order go at the end, shown (Alerts, added later, goes after My
+/// tasks). Settings opens from a small gear: in the Home sheet for the owner, in the Notes
+/// toolbar for invited people. If every tab is switched off, My tasks still shows.
 enum TabLayout {
-    static let owner: [AppTab] = [.tasks, .alerts, .feeds, .shop, .browse, .settings]
-    static let member: [AppTab] = [.tasks, .inbox, .browse, .settings]
+    static let owner: [AppTab] = [.tasks, .alerts, .feeds, .shop, .browse]
+    static let member: [AppTab] = [.tasks, .inbox, .browse]
 
     /// Every tab this person has, in order, with whether it shows.
     static func all(_ saved: String, owner isOwner: Bool) -> [(tab: AppTab, shown: Bool)] {
@@ -63,7 +64,7 @@ enum TabLayout {
         for part in saved.split(separator: ",") {
             let hidden = part.hasPrefix("-")
             if let t = AppTab(rawValue: String(hidden ? part.dropFirst() : part)), allowed.contains(t), !out.contains(where: { $0.tab == t }) {
-                out.append((t, !hidden || t == .settings))
+                out.append((t, !hidden))
             }
         }
         for t in allowed where !out.contains(where: { $0.tab == t }) {
@@ -76,11 +77,12 @@ enum TabLayout {
 
     /// The tabs that show, in order.
     static func order(_ saved: String, owner isOwner: Bool) -> [AppTab] {
-        all(saved, owner: isOwner).filter(\.shown).map(\.tab)
+        let shown = all(saved, owner: isOwner).filter(\.shown).map(\.tab)
+        return shown.isEmpty ? [.tasks] : shown
     }
 
     static func save(_ tabs: [(tab: AppTab, shown: Bool)]) -> String {
-        tabs.map { ($0.shown || $0.tab == .settings ? "" : "-") + $0.tab.rawValue }.joined(separator: ",")
+        tabs.map { ($0.shown ? "" : "-") + $0.tab.rawValue }.joined(separator: ",")
     }
 }
 
@@ -95,6 +97,8 @@ final class TabState: ObservableObject {
     @Published var homeActive = false
     /// The screen the Home sheet opens on ("#/home", or an alert when the Alerts tab is off).
     @Published var homeRoute = AppTab.home.route
+    /// Settings is up (the small gear in the Home sheet or the Notes toolbar).
+    @Published var showSettings = false
 
     /// The tab whose screen holds the shared web view now.
     var showing: AppTab { homeActive ? .home : selected }
@@ -124,26 +128,49 @@ struct HomeButton: View {
     }
 }
 
-/// Home (the dashboard) in a sheet: swipe down or tap Done to go back to the tab underneath.
+/// Home (the dashboard) in a sheet: swipe down or tap the close button to go back to the tab
+/// underneath. A thin row above the page holds a small, faint Settings gear (left) and the close
+/// button (right), so neither covers the page's own header.
 struct HomeSheet: View {
     @ObservedObject private var tabs = TabState.shared
     var body: some View {
-        EditorView(route: tabs.homeRoute, tab: .home)
-            .background(Color(uiColor: .dogearBackground))
-            .ignoresSafeArea(edges: .bottom)
-            .overlay(alignment: .topTrailing) {
+        VStack(spacing: 0) {
+            HStack {
+                SettingsGear()
+                Spacer()
                 Button { tabs.showHome = false } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
-                        .background(.regularMaterial, in: Circle())
+                        .frame(width: 28, height: 28)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Home")
-                .padding(.top, 10).padding(.trailing, 14)
             }
-            .presentationDragIndicator(.visible)
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 2)
+            EditorView(route: tabs.homeRoute, tab: .home)
+        }
+        .background(Color(uiColor: .dogearBackground))
+        .ignoresSafeArea(edges: .bottom)
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// The small, quiet gear that opens Settings (it used to be a tab).
+struct SettingsGear: View {
+    var body: some View {
+        Button { TabState.shared.showSettings = true } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 15))
+                .foregroundStyle(.tertiary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Settings")
     }
 }
 
@@ -183,8 +210,12 @@ struct MainTabs: View {
             }
         }
         .sheet(isPresented: $tabs.showHome, onDismiss: { tabs.homeActive = false }) {
-            HomeSheet().environmentObject(session)
+            HomeSheet()
+                .environmentObject(session)
+                // Settings opens over Home (its gear is there); from Notes it opens over the tabs.
+                .sheet(isPresented: $tabs.showSettings) { settings }
         }
+        .sheet(isPresented: Binding(get: { tabs.showSettings && !tabs.showHome }, set: { tabs.showSettings = $0 })) { settings }
         .onAppear {
             guard !started else { return }
             started = true
@@ -211,16 +242,21 @@ struct MainTabs: View {
     @ViewBuilder private func page(_ tab: AppTab) -> some View {
         if tab == .browse {
             PagesView()
-        } else if tab == .settings {
-            // Settings is a tab of its own. "Open in the editor" links go to the Notes tab.
-            SettingsView(inTab: true) { route in
-                TabState.shared.selected = .browse
-                session.openRoute = route
-            }
         } else {
             EditorView(route: tab.route, tab: tab)
                 .background(Color(uiColor: .dogearBackground))
         }
+    }
+
+    /// Settings in a sheet. "Open in the editor" links close it (and Home) and go to Notes.
+    private var settings: some View {
+        SettingsView { route in
+            tabs.showSettings = false
+            tabs.showHome = false
+            tabs.selected = .browse
+            session.openRoute = route
+        }
+        .environmentObject(session)
     }
 
     /// The Inbox: its own tab for invited people, a screen inside My tasks for the owner.

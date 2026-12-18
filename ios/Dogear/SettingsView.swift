@@ -207,14 +207,13 @@ struct TabOrderView: View {
                         })) {
                         Label(item.tab.label, systemImage: item.tab.icon)
                     }
-                    .disabled(item.tab == .settings)
                 }
                 .onMove { from, to in
                     tabs.move(fromOffsets: from, toOffset: to)
                     saved = TabLayout.save(tabs)
                 }
             } footer: {
-                Text("Drag to change the order; switch a tab off to hide it. iPhone shows five tabs; with more, the last ones go under More. Settings always shows.")
+                Text("Drag to change the order; switch a tab off to hide it. iPhone shows five tabs; with more, the last ones go under More. Settings is the small gear on Home (or on Notes).")
             }
             Section {
                 Button("Back to the standard tabs") {
