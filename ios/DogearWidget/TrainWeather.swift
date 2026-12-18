@@ -37,6 +37,8 @@ struct WidgetWeather: Decodable {
 
 struct TrainWeatherData: Decodable {
     let train: TrainBoard?
+    /// Trains home (from the city), with the time each reaches the station. Nil from older servers.
+    var back: TrainBoard? = nil
     let weather: WidgetWeather?
 
     static func decode(_ data: Data) throws -> TrainWeatherData {
@@ -65,6 +67,11 @@ struct TrainWeatherEntry: TimelineEntry {
     }
 
     var next: TrainDeparture? { upcoming.first { !$0.cancelled } }
+
+    /// Trains home still to come at this entry's time.
+    var upcomingBack: [TrainDeparture] {
+        (data?.back?.departures ?? []).filter { $0.at.timeIntervalSince(date) > -30 }
+    }
 
     func minutes(_ d: TrainDeparture) -> Int { max(0, Int((d.at.timeIntervalSince(date) / 60).rounded(.down))) }
 
@@ -108,6 +115,11 @@ struct TrainWeatherProvider: TimelineProvider {
                 TrainDeparture(at: now.addingTimeInterval(4 * 60), live: true, late: 0, cancelled: false, platform: "1", destination: "Flinders Street"),
                 TrainDeparture(at: now.addingTimeInterval(16 * 60), live: true, late: 2, cancelled: false, platform: "1", destination: "Flinders Street"),
                 TrainDeparture(at: now.addingTimeInterval(28 * 60), live: false, late: 0, cancelled: false, platform: "1", destination: "Flinders Street"),
+            ], stale: false, error: nil, disruption: nil),
+            back: TrainBoard(stop: "Fairfield", toward: nil, departures: [
+                TrainDeparture(at: now.addingTimeInterval(9 * 60), live: true, late: 0, cancelled: false, platform: "2", destination: "Hurstbridge"),
+                TrainDeparture(at: now.addingTimeInterval(27 * 60), live: true, late: 1, cancelled: false, platform: "2", destination: "Hurstbridge"),
+                TrainDeparture(at: now.addingTimeInterval(45 * 60), live: false, late: 0, cancelled: false, platform: "2", destination: "Hurstbridge"),
             ], stale: false, error: nil, disruption: nil),
             weather: WidgetWeather(place: "Fairfield", temp: 22, code: 2, text: "Partly cloudy", day: true, max: 27, min: 14, rain: 20))
     }()
@@ -209,54 +221,66 @@ struct TrainWeatherView: View {
         entry.problem ?? train?.error ?? "No trains soon"
     }
 
-    /// Small (Adrian 18 Dec): the medium widget's information at half the size: three trains with
-    /// time, platform and lateness, then the weather now with high and low.
+    /// Small (Adrian 18 Dec): split in two, 3 trains Fairfield to City on top and 3 trains
+    /// City to Fairfield below (time they reach Fairfield), current temperature beside the heading,
+    /// all centred top to bottom.
     private var small: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Image(systemName: "tram.fill")
-                Text(heading.ifEmpty("Next trains")).lineLimit(1).minimumScaleFactor(0.8)
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.right")
+                Text(heading.ifEmpty("To the city")).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 2)
+                Image(systemName: symbol).symbolRenderingMode(.multicolor).font(.caption)
+                Text(temp).font(.caption.weight(.bold)).foregroundStyle(.primary).widgetAccentable()
             }
-            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            if entry.upcoming.isEmpty {
-                Text(problemText).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-            } else {
-                ForEach(entry.upcoming.prefix(3), id: \.self) { d in
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(entry.when(d))
-                            .font(.subheadline.weight(.bold).monospacedDigit())
-                            .strikethrough(d.cancelled)
-                            .foregroundStyle(d.cancelled ? .red : .primary)
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                            .widgetAccentable()
-                        Spacer(minLength: 2)
-                        Text(shortDetail(d)).font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(d.late > 0 ? .orange : .secondary).lineLimit(1).minimumScaleFactor(0.8)
-                    }
+            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+            smallRows(entry.upcoming, empty: problemText)
+            Divider().padding(.vertical, 2)
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.left")
+                Text(backHeading).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+            smallRows(entry.upcomingBack, empty: entry.data?.back?.error ?? "No trains home soon")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private var backHeading: String {
+        guard let stop = entry.data?.back?.stop else { return "Trains home" }
+        return "City to \(stop)"
+    }
+
+    @ViewBuilder private func smallRows(_ list: [TrainDeparture], empty: String) -> some View {
+        if list.isEmpty {
+            Text(empty).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+        } else {
+            ForEach(list.prefix(3), id: \.self) { d in
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(shortWhen(d))
+                        .font(.system(size: 13, weight: .bold).monospacedDigit())
+                        .strikethrough(d.cancelled)
+                        .foregroundStyle(d.cancelled ? .red : .primary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .widgetAccentable()
+                    Spacer(minLength: 2)
+                    Text(shortDetail(d)).font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(d.late > 0 ? .orange : .secondary).lineLimit(1)
                 }
             }
-            Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                Image(systemName: symbol).symbolRenderingMode(.multicolor)
-                Text(temp).font(.subheadline.weight(.bold)).widgetAccentable()
-                Text(smallWeather).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// "Mostly clear · 22/12"
-    private var smallWeather: String {
-        var parts: [String] = []
-        if let t = weather?.text { parts.append(t) }
-        if let hi = weather?.max, let lo = weather?.min { parts.append("\(hi)°/\(lo)°") }
-        return parts.joined(separator: " · ")
+    /// "14 min", or "1 h 02" an hour or more away (the clock time is beside it already).
+    private func shortWhen(_ d: TrainDeparture) -> String {
+        if d.cancelled { return "Cancelled" }
+        let m = entry.minutes(d)
+        return m == 0 ? "Now" : m < 60 ? "\(m) min" : String(format: "%d h %02d", m / 60, m % 60)
     }
 
-    /// "9:51 · p1 · +2" under a train in the small widget.
+    /// "9:51 · +2" beside a train in the small widget.
     private func shortDetail(_ d: TrainDeparture) -> String {
         var parts = [TrainWords.clock(d.at)]
-        if let p = d.platform { parts.append("p\(p)") }
         if d.late > 0 { parts.append("+\(d.late)") }
         return parts.joined(separator: " · ")
     }

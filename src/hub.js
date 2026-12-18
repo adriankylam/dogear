@@ -168,6 +168,16 @@ export function widgetData(board, wx, now = Date.now()) {
   if (board && !board.error) {
     const stops = board.stops || [];
     const stop = stops.find((s) => s.mode === 'train' && !s.arrivals && s.toward === 'city') || stops.find((s) => s.mode === 'train' && !s.arrivals) || stops.find((s) => !s.arrivals);
+    const shape = (st) => (st.departures || []).map((d) => {
+      const at = d.estimated || d.scheduled;
+      const t = Date.parse(at);
+      if (!Number.isFinite(t) || t < now - 30e3) return null;
+      const late = d.estimated && d.scheduled ? Math.round((Date.parse(d.estimated) - Date.parse(d.scheduled)) / 60000) : 0;
+      return { at: new Date(t).toISOString(), live: !!d.estimated, late: late > 1 ? late : 0, cancelled: !!d.cancelled, platform: d.platform || null, destination: d.destination || null, line: d.line || null };
+    }).filter(Boolean).slice(0, 6);
+    // Trains home: the arrivals stop (trains from the city, with the time they reach the station).
+    const home = stops.find((s) => s.mode === 'train' && s.arrivals);
+    if (home) out.back = { stop: home.name || 'Station', from: home.arrivals === 'city' ? 'City' : home.arrivals || null, departures: shape(home), error: home.error || null };
     if (stop) {
       const deps = (stop.departures || []).map((d) => {
         const at = d.estimated || d.scheduled;

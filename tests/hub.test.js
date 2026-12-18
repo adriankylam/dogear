@@ -257,6 +257,9 @@ test('Widget: next trains to the city and the weather now, in one answer', async
   assert.deepEqual(w.train.departures[0], { at: at(6), live: true, late: 2, cancelled: false, platform: '1', destination: 'Flinders Street', line: 'Hurstbridge' });
   assert.equal(w.train.departures[1].cancelled, true);
   assert.equal(w.train.disruption, 'Delays up to 10 min');
+  assert.equal(w.back.from, 'City', 'trains home come from the arrivals stop');
+  assert.equal(w.back.departures.length, 1);
+  assert.equal(w.back.departures[0].at, at(3));
   assert.equal(w.weather.temp, 22);
   assert.equal(w.weather.max, 27);
   assert.equal(w.weather.hours.length, 1);
