@@ -134,7 +134,7 @@ function pawsFail(err) {
 const PARCEL_KEYS = ['notify', 'dogear', 'sound', 'sound_delivered', 'urgent', 'eta_change', 'morning', 'quiet', 'quiet_from', 'quiet_to', 'email', 'push'];
 async function parcelsCall(env, method, path, body) {
   if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');
-  const send = body ? JSON.stringify(Object.fromEntries(PARCEL_KEYS.filter((k) => k in body).map((k) => [k, body[k]]).concat(path === 'dogear/test' && body.sound != null ? [['sound', body.sound]] : []))) : undefined;
+  const send = path === 'add' ? JSON.stringify(body) : body ? JSON.stringify(Object.fromEntries(PARCEL_KEYS.filter((k) => k in body).map((k) => [k, body[k]]).concat(path === 'dogear/test' && body.sound != null ? [['sound', body.sound]] : []))) : undefined;
   let res;
   try {
     res = await timed(env.PAWS.fetch(new Request(`https://paws.internal/parcels/${path}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : send || '{}' })), 10000, 'Paws');
@@ -266,6 +266,14 @@ export const hubRoutes = {
   'GET /api/v1/hub/parcels/settings': async (req, env) => parcelsCall(env, 'GET', 'settings'),
   'PUT /api/v1/hub/parcels/settings': async (req, env) => parcelsCall(env, 'PUT', 'settings', await readBody(req)),
   'POST /api/v1/hub/parcels/test': async (req, env) => parcelsCall(env, 'POST', 'dogear/test', await readBody(req)),
+  // Home's Deliveries card: add a parcel ({ number, name? }) to Paws Parcels.
+  'POST /api/v1/hub/parcels/add': async (req, env) => {
+    const b = (await readBody(req)) || {};
+    const number = String(b.number || '').trim().slice(0, 60);
+    if (!number) return error(400, 'bad_number', 'Type a tracking number');
+    const name = String(b.name || '').trim().slice(0, 80);
+    return parcelsCall(env, 'POST', 'add', { number, ...(name ? { name } : {}) });
+  },
   // { ids: [...], read?: bool, starred?: bool }
   'POST /api/v1/feeds/mark': async (req, env) => {
     if (!env.PAWS) return notSetUp('Paws', 'add the PAWS service binding');

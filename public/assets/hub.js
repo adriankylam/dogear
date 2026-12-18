@@ -75,7 +75,7 @@ export function departuresHtml(b) {
     return `<div class="hb-dep-stop"><p class="hb-dep-h"><span class="hb-dep-mode m-${esc(s.mode)}">${esc(DEP_MODE[s.mode] || s.mode)}</span> ${esc(s.name || 'Stop')}${s.toward ? ` <span class="muted">· to ${esc(s.toward === 'city' ? 'City' : s.toward)}</span>` : ''}</p>${rows}</div>`;
   }).join('');
   const dis = (b.disruptions || []).map((d) => `${d.url ? `<a class="hb-dep-dis${d.planned ? ' planned' : ''}" href="${esc(d.url)}" target="_blank" rel="noopener">` : `<div class="hb-dep-dis${d.planned ? ' planned' : ''}">`}<b>${esc((d.lines || []).join(', ') || 'PTV')}</b> ${d.planned ? `Planned${d.from ? ` ${esc(depClock(d.from))}` : ''}: ` : ''}${esc(d.title)}${d.url ? '</a>' : '</div>'}`).join('');
-  return `${stops}${dis ? `<p class="hb-dep-h">Disruptions</p>${dis}` : ''}<p class="muted tiny">${b.stale ? 'Not live right now · ' : ''}Data: Public Transport Victoria (CC BY 4.0). Stops are set in Settings on adrianlam.com.</p>`;
+  return `${stops}${dis ? `<p class="hb-dep-h">Disruptions</p>${dis}` : ''}<p class="muted tiny">${b.stale ? 'Not live right now · ' : ''}Stops are set in Settings on adrianlam.com.</p>`;
 }
 
 // ----- Heads-up banner and the air/UV/fire line (adrianlam.com's headsUp() and local()) -----
@@ -150,10 +150,10 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
           <div class="hb-hours">${(w.hours || []).map((x) => `<div><small>${esc(x.at)}</small><span>${WX(x.code, x.day)}</span><b>${x.temp}°</b>${x.rain ? `<small class="hb-rain">${x.rain}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>
           <div class="hb-local-host">${localHtml(heads)}</div>
           <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min}°</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
-          <p class="muted tiny">${esc(w.source || '')}</p></section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
+</section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
         <section class="hb-card hb-deps"><h2>Departures</h2><div class="hb-deps-host">${departuresHtml(deps)}</div></section>
         ${meals ? `<section class="hb-card hb-meals"><h2><a href="#/shop">Meals</a></h2><ul class="hb-list">${meals.meals.length ? meals.meals.map((m) => `<li><span class="hb-tag">${esc(MEAL_DAY(m.day, meals.today))} ${esc(m.type)}</span> ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a>` : esc(m.title)}${m.totalMin ? ` <small class="muted">${m.totalMin} min</small>` : ''}</li>`).join('') : '<li class="muted">Nothing planned for the next few days.</li>'}</ul></section>` : ''}
-        ${parcels && parcels.parcels.length ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}</h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${p.url ? '</a>' : '</span>'}</li>`).join('') || '<li class="muted">Everything has arrived.</li>'}</ul></section>` : ''}
+        ${parcels && parcels.parcels ? `<section class="hb-card hb-parcels"><h2>Deliveries${parcels.today ? ` <span class="hb-count">${parcels.today} today</span>` : ''}<button type="button" class="hb-add" data-act="hb-parcel-add" aria-label="Add a parcel" title="Add a parcel">+</button></h2><ul class="hb-list">${parcels.parcels.filter((p) => p.status !== 'delivered').slice(0, 6).map((p) => `<li>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : '<span>'}<b>${esc(p.name)}</b> <small class="muted">${esc(p.label || '')}${p.eta ? ` · ${esc(p.eta)}` : ''}</small>${p.url ? '</a>' : '</span>'}</li>`).join('') || `<li class="muted">${parcels.parcels.length ? 'Everything has arrived.' : 'Nothing on the way.'}</li>`}</ul></section>` : ''}
         ${down.length ? `<section class="hb-card hb-down"><h2>Down</h2><ul class="hb-list">${down.map((x) => `<li>🔴 ${esc(x.host || x.name || '')}</li>`).join('')}</ul></section>` : ''}
       </div>
       <p class="muted tiny hb-updated">Updated ${relTime(Date.parse(d.updated) || Date.now())} · <button type="button" class="linkish" data-act="hb-refresh">Refresh</button></p>`;
@@ -208,7 +208,19 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
     if (a.dataset.act === 'hb-refresh') { e.preventDefault(); load(true); loadDeps(); loadHeads(); toast('Refreshing…'); }
     if (a.dataset.act === 'hb-retry') { e.preventDefault(); load(true); }
     if (a.dataset.act === 'hb-wx') e.preventDefault();
+    if (a.dataset.act === 'hb-parcel-add') { e.preventDefault(); addParcel(); }
   };
+  // Deliveries card: add a parcel to Paws Parcels (tracking number, then an optional name).
+  async function addParcel() {
+    const number = await promptDialog('Add a parcel', { placeholder: 'Tracking number', ok: 'Next', label: 'Tracking number' });
+    if (!number || !number.trim()) return;
+    const name = await promptDialog('Name (optional)', { placeholder: 'e.g. New shoes', ok: 'Add', label: 'Name' });
+    if (name === null || name === undefined) return;
+    try {
+      await api('POST', '/api/v1/hub/parcels/add', { number: number.trim(), name: name.trim() });
+      toast('Parcel added'); load(true);
+    } catch (err) { toast(err.message || 'Could not add the parcel'); }
+  }
   el.addEventListener('click', onClick);
   const timer = setInterval(() => { if (document.visibilityState === 'visible') { load(); loadHeads(); } }, 5 * 60e3);
   // Departures: fetched every minute while visible; the minutes tick every 15 seconds in between.

@@ -37,6 +37,7 @@ export function fakePaws() {
     full,
     async fetch(req) {
       const u = new URL(req.url);
+      if (u.pathname === '/parcels/add' && req.method === 'POST') { const b = await req.json(); return j({ parcel: { id: 'p9', number: b.number, name: b.name || b.number } }); }
       const p = req.method === 'POST' ? new URLSearchParams(await req.text()) : u.searchParams;
       if (u.pathname === '/counts') {
         const kind = u.searchParams.get('kind');
