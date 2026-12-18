@@ -63,10 +63,9 @@
     // Home: next trains, trams and buses near home and PTV disruptions, from adrianlam.com's
     // HomeDepartures entrypoint (the PTV key and the stop list live there; adrianlam-com must
     // have that entrypoint deployed first).
-    { "binding": "DEPARTURES", "service": "adrianlam-com", "entrypoint": "HomeDepartures" }
+    { "binding": "DEPARTURES", "service": "adrianlam-com", "entrypoint": "HomeDepartures" },
     // Share button "Send to Scout": a page in Scout's Inbox book (src/hub.js POST /api/v1/hub/share).
-    // Turn on once the Scout wiki (with its ScoutClip entrypoint) is merged and deployed:
-    // ,{ "binding": "SCOUT", "service": "scout", "entrypoint": "ScoutClip" }
+    { "binding": "SCOUT", "service": "scout", "entrypoint": "ScoutClip" }
   ],
   // Home tab: the homepage's daily briefing (key home:briefing), read only. Same namespace as
   // adrianlam.com's HOME binding.
