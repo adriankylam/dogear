@@ -1245,7 +1245,7 @@ function showAlerts(hash) {
   closeCurrent();
   const m = /^\/alerts(?:\/(send|apps|devices|settings))?/.exec(hash) || [];
   // iPhone Alerts tab: just the alerts (Adrian, 18 Dec): no page bar, no Send/Apps/Devices/Settings tabs.
-  main.innerHTML = IN_APP ? '<header class="tk-head hw-head"><h1>🔔 Alerts</h1></header><div class="hw-host hw-only"></div>'
+  main.innerHTML = IN_APP ? '<header class="tk-head hw-head"></header><div class="hw-host hw-only"></div>'
     : `<div class="de-pagebar hb-pagebar"><button type="button" class="icon-btn de-menu-btn" data-act="side" aria-label="Show the sidebar">${ICONS.menu}</button><nav class="de-crumbs"><span class="de-crumb">🔔 Alerts</span></nav></div><div class="hw-host"></div>`;
   const view = mountAlerts($('.hw-host', main), {
     request: howlRequest,

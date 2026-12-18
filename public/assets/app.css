@@ -1125,3 +1125,5 @@ html[data-shell="ios"][data-home-inline="1"] .de-home:not([hidden]) { display: i
 .de-home svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 html[data-shell="ios"][data-home-inline="1"] :is(.tk-head, .sh-head) { margin-right: 56px; min-height: 44px; }
 .hw-head { margin-bottom: 10px; padding-left: 18px; }
+/* iPhone app: no page titles (Adrian). The row keeps its height so content starts below the Home button; back buttons and tools stay. */
+html[data-shell="ios"][data-home-inline="1"] :is(.tk-head, .sh-head) h1 { visibility: hidden; }
