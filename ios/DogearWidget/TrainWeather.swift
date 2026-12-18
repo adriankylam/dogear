@@ -47,8 +47,8 @@ struct TrainWeatherData: Decodable {
     let train: TrainBoard?
     /// Trains home (from the city), with the time each reaches the station. Nil from older servers.
     var back: TrainBoard? = nil
-    var sites: WidgetSites? = nil
     let weather: WidgetWeather?
+    var sites: WidgetSites? = nil
 
     static func decode(_ data: Data) throws -> TrainWeatherData {
         let d = JSONDecoder()
