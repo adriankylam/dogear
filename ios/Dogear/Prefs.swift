@@ -99,16 +99,40 @@ enum LockDelay: Int, CaseIterable, Identifiable {
 }
 
 /// Face ID (or the iPhone passcode) before the app shows anything, when the lock is on.
+///
+/// The time Dogear went to the background is saved on the iPhone, so the "Lock after" choice
+/// still counts when iOS has closed the app in the meantime (a fresh start used to lock every
+/// time). Face ID starts by itself whenever the lock screen shows; the button is only for after
+/// "Not now" or a failed try.
 @MainActor
 final class AppLock: ObservableObject {
     static let shared = AppLock()
     @Published private(set) var locked: Bool
     @Published var problem: String?
-    private var leftAt: Date?
     private var checking = false
+    /// Set on a fresh start or a return from the background, so Face ID starts by itself once
+    /// the app is active. Not set when the app only went inactive (the Face ID sheet itself
+    /// does that), so "Not now" doesn't bring the sheet straight back.
+    private var askWhenActive: Bool
+
+    private static let leftAtKey = "lockLeftAt"
 
     init() {
-        locked = UserDefaults.standard.bool(forKey: Prefs.lock)
+        let on = UserDefaults.standard.bool(forKey: Prefs.lock)
+        let left = UserDefaults.standard.object(forKey: Self.leftAtKey) as? Double
+        let shouldLock = on && Self.shouldLock(leftAt: left.map(Date.init(timeIntervalSince1970:)), now: Date(),
+                                               delay: UserDefaults.standard.integer(forKey: Prefs.lockDelay))
+        locked = shouldLock
+        askWhenActive = shouldLock
+    }
+
+    /// Whether to lock on coming back. No saved time (first start, or the app stopped while open)
+    /// locks, to be safe.
+    nonisolated static func shouldLock(leftAt: Date?, now: Date, delay: Int) -> Bool {
+        guard let leftAt, delay > 0 else { return true }
+        let away = now.timeIntervalSince(leftAt)
+        // A clock that went backwards can't be trusted, so lock.
+        return away < 0 || away >= Double(delay)
     }
 
     /// "Face ID", "Touch ID" or "Passcode", for labels.
@@ -127,27 +151,53 @@ final class AppLock: ObservableObject {
     }
 
     func wentToBackground() {
-        if leftAt == nil { leftAt = Date() }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.leftAtKey) == nil {
+            defaults.set(Date().timeIntervalSince1970, forKey: Self.leftAtKey)
+        }
+        guard defaults.bool(forKey: Prefs.lock) else { return }
+        askWhenActive = true
+        // "Straight away": cover the app now, so it doesn't show in the app switcher.
+        if defaults.integer(forKey: Prefs.lockDelay) <= 0 { locked = true }
     }
 
     func cameBack() {
-        defer { leftAt = nil }
-        guard UserDefaults.standard.bool(forKey: Prefs.lock), let leftAt else { return }
-        let delay = Double(UserDefaults.standard.integer(forKey: Prefs.lockDelay))
-        if Date().timeIntervalSince(leftAt) >= delay { locked = true }
+        let defaults = UserDefaults.standard
+        let left = defaults.object(forKey: Self.leftAtKey) as? Double
+        if !defaults.bool(forKey: Prefs.lock) {
+            locked = false
+            askWhenActive = false
+        } else if let left {
+            if Self.shouldLock(leftAt: Date(timeIntervalSince1970: left), now: Date(),
+                               delay: defaults.integer(forKey: Prefs.lockDelay)) { locked = true }
+        }
+        defaults.removeObject(forKey: Self.leftAtKey)
+        guard askWhenActive else { return }
+        askWhenActive = false
+        if locked { Task { await unlock() } }
     }
 
     func unlock() async {
         guard locked, !checking else { return }
+        // Face ID only works while the app is on screen and active. A fresh start can get here a
+        // moment early, so wait for it (up to 2 seconds) rather than needing a tap.
+        var waited = 0
+        while UIApplication.shared.applicationState != .active {
+            guard waited < 20 else { askWhenActive = true; return }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            waited += 1
+            guard locked, !checking else { return }
+        }
         checking = true
         defer { checking = false }
         let ctx = LAContext()
         ctx.localizedCancelTitle = "Not now"
         do {
-            let ok = try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your notes")
+            let ok = try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock Dogear")
             if ok { locked = false; problem = nil }
         } catch {
-            problem = (error as? LAError)?.code == .userCancel || (error as? LAError)?.code == .appCancel
+            let code = (error as? LAError)?.code
+            problem = code == .userCancel || code == .appCancel || code == .systemCancel
                 ? nil : error.localizedDescription
         }
     }

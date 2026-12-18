@@ -4,6 +4,19 @@ import XCTest
 final class PairLinkTests: XCTestCase {
     let token = "dg1_" + String(repeating: "aB3", count: 13) + "x"
 
+    func testLockFollowsTheLockAfterChoice() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        // Never left (first start, or closed while open): lock.
+        XCTAssertTrue(AppLock.shouldLock(leftAt: nil, now: now, delay: 3600))
+        // "Straight away" always locks.
+        XCTAssertTrue(AppLock.shouldLock(leftAt: now, now: now, delay: 0))
+        // Within the chosen time: stay open, even after iOS closed the app.
+        XCTAssertFalse(AppLock.shouldLock(leftAt: now.addingTimeInterval(-299), now: now, delay: 300))
+        XCTAssertTrue(AppLock.shouldLock(leftAt: now.addingTimeInterval(-300), now: now, delay: 300))
+        // Clock went backwards: lock to be safe.
+        XCTAssertTrue(AppLock.shouldLock(leftAt: now.addingTimeInterval(60), now: now, delay: 300))
+    }
+
     func testAlertRoutesOpenInATabNotInNotes() {
         XCTAssertTrue(MainTabs.isTabRoute("#/alerts/42", owner: true))
         XCTAssertTrue(MainTabs.isTabRoute("#/feeds/s/all/a/7", owner: true))
