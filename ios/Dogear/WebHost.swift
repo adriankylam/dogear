@@ -392,4 +392,9 @@ extension UIColor {
     /// The app's page colour: white, and in dark mode Reeder's dark grey (#1E1E1E), not black.
     /// The web pages use the same values (--ios-bg in app.css).
     static let dogearBackground = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 30 / 255, green: 30 / 255, blue: 30 / 255, alpha: 1) : .white }
+    // The web tabs' shared colours (adrianlam.com/shared/1/mini.css --mini-*), so native screens match them.
+    static let miniSurface = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 26 / 255, green: 30 / 255, blue: 37 / 255, alpha: 1) : .white }
+    static let miniLine = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 47 / 255, green: 54 / 255, blue: 64 / 255, alpha: 1) : UIColor(red: 217 / 255, green: 222 / 255, blue: 229 / 255, alpha: 1) }
+    static let miniText = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 230 / 255, green: 232 / 255, blue: 235 / 255, alpha: 1) : UIColor(red: 31 / 255, green: 41 / 255, blue: 51 / 255, alpha: 1) }
+    static let miniMuted = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 154 / 255, green: 161 / 255, blue: 173 / 255, alpha: 1) : UIColor(red: 91 / 255, green: 98 / 255, blue: 112 / 255, alpha: 1) }
 }

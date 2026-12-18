@@ -71,12 +71,9 @@ struct PagesView: View {
                 } else {
                     Section(header: SectionHead(title: "Tasks")) {
                         // My tasks and the Inbox are tabs; the rest of the task screens are here.
-                        Group {
-                            NavigationLink(value: "#/tasks/filters") { Label("Filters and labels", systemImage: "line.3.horizontal.decrease.circle") }
-                            NavigationLink(value: "#/tasks/done") { Label("Done", systemImage: "checkmark.seal") }
-                            NavigationLink(value: "#/tasks/progress") { Label("Progress", systemImage: "chart.bar") }
-                        }
-                        .listRowBackground(Color(uiColor: .dogearBackground))
+                        linkRow("#/tasks/filters", icon: Image(systemName: "line.3.horizontal.decrease.circle"), title: "Filters and labels")
+                        linkRow("#/tasks/done", icon: Image(systemName: "checkmark.seal"), title: "Done")
+                        linkRow("#/tasks/progress", icon: Image(systemName: "chart.bar"), title: "Progress")
                     }
                     let favs = visible.filter(\.isFavourite).sorted { $0.displayTitle < $1.displayTitle }
                     if !favs.isEmpty {
@@ -178,7 +175,7 @@ struct PagesView: View {
         HStack(spacing: 8) {
             if !isOwner { SettingsGear() }
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(Color(uiColor: .miniMuted))
                 TextField("Find a page", text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -189,8 +186,9 @@ struct PagesView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(uiColor: .separator), lineWidth: 1))
+            .font(.system(size: 16))
+            .background(Color(uiColor: .miniSurface), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(uiColor: .miniLine), lineWidth: 1))
             if spaces.count > 1 {
                 Menu {
                     ForEach(spaces) { sp in
@@ -217,14 +215,23 @@ struct PagesView: View {
     }
 
     private func row(_ p: PageSummary) -> some View {
-        NavigationLink(value: p.id) {
-            HStack(spacing: 10) {
-                Text(p.icon?.isEmpty == false ? p.icon! : (p.kind == "db" ? "🗂️" : "📄"))
-                    .frame(width: 26)
-                Text(p.displayTitle).lineLimit(1)
+        linkRow(p.id, icon: Text(p.icon?.isEmpty == false ? p.icon! : (p.kind == "db" ? "🗂️" : "📄")), title: p.displayTitle)
+    }
+
+    /// One row as the web tabs draw it: 16 pt text, thin rule, no chevron, no grey press highlight.
+    private func linkRow(_ route: String, icon: some View, title: String) -> some View {
+        Button { path.append(route) } label: {
+            HStack(spacing: 12) {
+                icon.font(.system(size: 17)).foregroundStyle(Color(uiColor: .miniMuted)).frame(width: 24)
+                Text(title).font(.system(size: 16)).foregroundStyle(Color(uiColor: .miniText)).lineLimit(1)
+                Spacer(minLength: 0)
             }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .listRowBackground(Color(uiColor: .dogearBackground))
+        .listRowSeparatorTint(Color(uiColor: .miniLine))
     }
 
     private func refresh() async {
@@ -253,7 +260,7 @@ private struct SectionHead: View {
         Text(title.uppercased())
             .font(.system(size: 13, weight: .semibold))
             .tracking(0.6)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color(uiColor: .miniMuted))
     }
 }
 
@@ -263,12 +270,12 @@ struct RoundIcon: View {
     var text: String? = nil
     var body: some View {
         Group {
-            if let system { Image(systemName: system).font(.system(size: 18, weight: .regular)) } else { Text(text ?? "").font(.system(size: 18)) }
+            if let system { Image(systemName: system).font(.system(size: 17, weight: .regular)) } else { Text(text ?? "").font(.system(size: 17)) }
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(Color(uiColor: .miniText))
         .frame(width: 44, height: 44)
-        .background(Circle().fill(Color(uiColor: .systemBackground)))
-        .overlay(Circle().stroke(Color(uiColor: .separator), lineWidth: 1))
+        .background(Circle().fill(Color(uiColor: .miniSurface)))
+        .overlay(Circle().stroke(Color(uiColor: .miniLine), lineWidth: 1))
         .contentShape(Circle())
     }
 }
