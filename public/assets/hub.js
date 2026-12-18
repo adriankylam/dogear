@@ -853,16 +853,17 @@ export function mountFeeds(el, rest = '') {
   // ----- actions -----
   const go = (s, id) => { location.hash = `#/feeds/s/${encodeURIComponent(s)}${id ? `/a/${id}` : ''}`; };
   const step = (d) => { const { prev, next, list } = neighbours(); const t = d > 0 ? (articleId ? next : list[0]) : prev; if (t) go(stream, t.id); };
+  // Marks only the articles loaded in the list (and matching a search), not ones further down
+  // that haven't loaded yet (Adrian, 18 Dec).
   async function markAll() {
     const L = items();
-    if (!(await (PHONE() ? sheetConfirm('Please confirm', 'Mark all items as read?', 'Mark all read') : confirmDialog(`Mark all of “${STREAM_NAME(stream)}” as read?`, 'Everything up to now in this list is marked read.', { ok: 'Mark all read' })))) return;
-    const s = stream === 'today' ? 'all' : stream;
-    if (stream === 'today' && L) { await markMany(L.items, true); }
-    else {
-      try { await api('POST', '/api/v1/feeds/mark-all', { s, before: Date.now() }); } catch (err) { fail(err); return; }
-      if (L) for (const i of L.items) if (!i.read) { i.read = true; }
-      await loadSubs(true).catch(() => {});
-    }
+    const q = query.trim().toLowerCase();
+    const shown = L ? L.items.filter((it) => !it.read && (!q || `${it.title} ${it.snippet || ''} ${it.feedTitle}`.toLowerCase().includes(q))) : [];
+    if (!shown.length) { toast('Nothing unread here'); return; }
+    const what = `${shown.length} ${shown.length === 1 ? 'item' : 'items'}`;
+    if (!(await (PHONE() ? sheetConfirm('Please confirm', `Mark these ${what} as read?`, 'Mark read') : confirmDialog(`Mark the ${what} shown as read?`, 'Only the articles loaded in this list are marked read.', { ok: 'Mark read' })))) return;
+    await markMany(shown, true);
+    await loadSubs(true).catch(() => {});
     drawSources(); drawList();
   }
   async function addFeed() {
