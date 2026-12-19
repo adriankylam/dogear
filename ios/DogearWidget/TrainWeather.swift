@@ -1,4 +1,5 @@
 import SwiftUI
+import AppIntents
 import WidgetKit
 
 // "Next train" on the Home Screen and Lock Screen: the next trains from home toward the city
@@ -69,6 +70,7 @@ struct TrainWeatherEntry: TimelineEntry {
     let date: Date
     let data: TrainWeatherData?
     let problem: String?
+    var settings: TrainWidgetSettings = TrainWidgetSettings()
 
     /// Trains still to come at this entry's time (a train that left a minute ago is gone).
     var upcoming: [TrainDeparture] {
@@ -116,7 +118,7 @@ enum TrainWords {
     }
 }
 
-struct TrainWeatherProvider: TimelineProvider {
+struct TrainWeatherProvider: AppIntentTimelineProvider {
     static let sample: TrainWeatherData = {
         let now = Date()
         return TrainWeatherData(
@@ -138,32 +140,30 @@ struct TrainWeatherProvider: TimelineProvider {
         TrainWeatherEntry(date: .now, data: Self.sample, problem: nil)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (TrainWeatherEntry) -> Void) {
-        if context.isPreview { completion(placeholder(in: context)); return }
-        Task { completion(await load().first ?? placeholder(in: context)) }
+    func snapshot(for settings: TrainWidgetSettings, in context: Context) async -> TrainWeatherEntry {
+        if context.isPreview { return TrainWeatherEntry(date: .now, data: Self.sample, problem: nil, settings: settings) }
+        return await load(settings).first ?? TrainWeatherEntry(date: .now, data: Self.sample, problem: nil, settings: settings)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<TrainWeatherEntry>) -> Void) {
-        Task {
-            let entries = await load()
-            // Ask again in 15 minutes (5 if it failed); in between, one entry a minute counts down.
-            let again = Date().addingTimeInterval(entries.first?.data == nil ? 5 * 60 : 15 * 60)
-            completion(Timeline(entries: entries, policy: .after(again)))
-        }
+    func timeline(for settings: TrainWidgetSettings, in context: Context) async -> Timeline<TrainWeatherEntry> {
+        let entries = await load(settings)
+        // Ask again in 15 minutes (5 if it failed); in between, one entry a minute counts down.
+        let again = Date().addingTimeInterval(entries.first?.data == nil ? 5 * 60 : 15 * 60)
+        return Timeline(entries: entries, policy: .after(again))
     }
 
-    private func load() async -> [TrainWeatherEntry] {
+    private func load(_ settings: TrainWidgetSettings) async -> [TrainWeatherEntry] {
         guard let link = Keychain.load(), link.token.hasPrefix("dg1_") else {
-            return [TrainWeatherEntry(date: .now, data: nil, problem: "Open Dogear once to show your trains here.")]
+            return [TrainWeatherEntry(date: .now, data: nil, problem: "Open Dogear once to show your trains here.", settings: settings)]
         }
         do {
             let raw = try await APIClient(link: link).request("GET", "hub/widget")
             let data = try TrainWeatherData.decode(raw)
             let start = Calendar.current.dateInterval(of: .minute, for: .now)?.start ?? .now
-            return [TrainWeatherEntry(date: .now, data: data, problem: nil)]
-                + (1...15).map { TrainWeatherEntry(date: start.addingTimeInterval(Double($0) * 60), data: data, problem: nil) }
+            return [TrainWeatherEntry(date: .now, data: data, problem: nil, settings: settings)]
+                + (1...15).map { TrainWeatherEntry(date: start.addingTimeInterval(Double($0) * 60), data: data, problem: nil, settings: settings) }
         } catch {
-            return [TrainWeatherEntry(date: .now, data: nil, problem: "Couldn't reach Dogear.")]
+            return [TrainWeatherEntry(date: .now, data: nil, problem: "Couldn't reach Dogear.", settings: settings)]
         }
     }
 }
@@ -182,9 +182,17 @@ struct TrainWeatherView: View {
             default: small
             }
         }
+        .modifier(LookScheme(scheme: isAccessory ? nil : look.scheme))
         .widgetURL(URL(string: "dogear://home"))
-        .containerBackground(.fill.tertiary, for: .widget)
+        .containerBackground(isAccessory ? AnyShapeStyle(.fill.tertiary) : look.background(weather), for: .widget)
     }
+
+    private var settings: TrainWidgetSettings { entry.settings }
+    private var look: WidgetLook { settings.look }
+    private var isAccessory: Bool { [.accessoryInline, .accessoryCircular, .accessoryRectangular].contains(family) }
+    /// Late times and the umbrella stay readable on the coloured backgrounds.
+    private var lateColor: Color { look.onColour ? Color(hex: 0xFFD38A) : .orange }
+    private var umbrellaColor: Color { look.onColour ? .white : .blue }
 
     private var weather: WidgetWeather? { entry.data?.weather }
     private var train: TrainBoard? { entry.data?.train }
@@ -236,31 +244,45 @@ struct TrainWeatherView: View {
     /// all centred top to bottom.
     private var small: some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.right")
-                Text(train?.toward.map { "To \($0)" } ?? "To the city").lineLimit(1).minimumScaleFactor(0.7)
-                Spacer(minLength: 2)
+            switch settings.trains {
+            case .both:
+                head(arrow: "arrow.right", title: cityHeading, weather: true, dot: false)
+                smallRows(entry.upcoming, count: 3, empty: problemText)
+                Divider().padding(.vertical, 2)
+                head(arrow: "arrow.left", title: backHeading, weather: false, dot: true)
+                smallRows(entry.upcomingBack, count: 3, empty: backProblem)
+            case .toCity:
+                head(arrow: "arrow.right", title: cityHeading, weather: true, dot: true)
+                smallRows(entry.upcoming, count: 6, empty: problemText)
+            case .toFairfield:
+                head(arrow: "arrow.left", title: backHeading, weather: true, dot: true)
+                smallRows(entry.upcomingBack, count: 6, empty: backProblem)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private var cityHeading: String { train?.toward.map { "To \($0)" } ?? "To the city" }
+    private var backProblem: String { entry.data?.back?.error ?? "No trains home soon" }
+
+    /// A heading row: arrow and where to, then (if switched on) the weather and the status dot.
+    private func head(arrow: String, title: String, weather showWeather: Bool, dot: Bool) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: arrow)
+            Text(title).lineLimit(1).minimumScaleFactor(0.7)
+            Spacer(minLength: 2)
+            if showWeather && settings.showWeather {
                 Image(systemName: symbol).symbolRenderingMode(.multicolor).font(.caption2)
                 Text(temp).font(.caption.weight(.bold)).foregroundStyle(.primary).widgetAccentable()
                 if let hi = weather?.max { Text("/\(hi)°").font(.system(size: 10, weight: .semibold)) }
                 if weather?.rainSoon == true {
-                    Image(systemName: "umbrella.fill").font(.system(size: 9)).foregroundStyle(.blue)
+                    Image(systemName: "umbrella.fill").font(.system(size: 9)).foregroundStyle(umbrellaColor)
                         .accessibilityLabel("Rain soon")
                 }
             }
-            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-            smallRows(entry.upcoming, empty: problemText)
-            Divider().padding(.vertical, 2)
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.left")
-                Text(backHeading).lineLimit(1).minimumScaleFactor(0.7)
-                Spacer(minLength: 2)
-                sitesDot
-            }
-            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-            smallRows(entry.upcomingBack, empty: entry.data?.back?.error ?? "No trains home soon")
+            if dot && settings.showSites { sitesDot }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
     }
 
     /// The homepage's uptime dot: quiet green when every site is up, red with a count when not.
@@ -279,11 +301,11 @@ struct TrainWeatherView: View {
         return "To \(stop)"
     }
 
-    @ViewBuilder private func smallRows(_ list: [TrainDeparture], empty: String) -> some View {
+    @ViewBuilder private func smallRows(_ list: [TrainDeparture], count: Int, empty: String) -> some View {
         if list.isEmpty {
             Text(empty).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
         } else {
-            ForEach(list.prefix(3), id: \.self) { d in
+            ForEach(list.prefix(count), id: \.self) { d in
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(shortWhen(d))
                         .font(.system(size: 13, weight: .bold).monospacedDigit())
@@ -293,7 +315,7 @@ struct TrainWeatherView: View {
                         .widgetAccentable()
                     Spacer(minLength: 2)
                     Text(shortDetail(d)).font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(d.late > 0 ? .orange : .secondary).lineLimit(1)
+                        .foregroundStyle(d.late > 0 ? lateColor : .secondary).lineLimit(1)
                 }
             }
         }
@@ -329,7 +351,7 @@ struct TrainWeatherView: View {
                                 .strikethrough(d.cancelled)
                                 .foregroundStyle(d.cancelled ? .red : .primary)
                             Spacer(minLength: 4)
-                            Text(detail(d)).font(.caption2).foregroundStyle(d.late > 0 ? .orange : .secondary).lineLimit(1)
+                            Text(detail(d)).font(.caption2).foregroundStyle(d.late > 0 ? lateColor : .secondary).lineLimit(1)
                         }
                     }
                 }
@@ -341,6 +363,11 @@ struct TrainWeatherView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if settings.showWeather { mediumWeather }
+        }
+    }
+
+    @ViewBuilder private var mediumWeather: some View {
             Divider()
             VStack(alignment: .leading, spacing: 3) {
                 Text(weather?.place ?? "Weather").font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
@@ -354,7 +381,6 @@ struct TrainWeatherView: View {
                 Spacer(minLength: 0)
             }
             .frame(width: 96, alignment: .leading)
-        }
     }
 
     /// "4:52 · plat 1 · 2 late" under a train.
@@ -373,11 +399,90 @@ private extension String {
 
 struct TrainWeatherWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "DogearTrainWeather", provider: TrainWeatherProvider()) { entry in
+        AppIntentConfiguration(kind: "DogearTrainWeather", intent: TrainWidgetSettings.self, provider: TrainWeatherProvider()) { entry in
             TrainWeatherView(entry: entry)
         }
         .configurationDisplayName("Next train")
         .description("Your next trains to the city and the weather in Fairfield.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+    }
+}
+
+// MARK: - Edit Widget (Adrian 19 Dec): background colour, which trains, weather, status dot.
+
+enum WidgetLook: String, AppEnum {
+    case auto, light, dark, blue, weather
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Background"
+    static var caseDisplayRepresentations: [WidgetLook: DisplayRepresentation] = [
+        .auto: "Match iPhone (light or dark)",
+        .light: "Light",
+        .dark: "Dark grey",
+        .blue: "Dogear blue",
+        .weather: "Follows the weather",
+    ]
+
+    /// White text on these.
+    var onColour: Bool { self == .blue || self == .weather }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .auto: return nil
+        case .light: return .light
+        case .dark, .blue, .weather: return .dark
+        }
+    }
+
+    func background(_ w: WidgetWeather?) -> AnyShapeStyle {
+        switch self {
+        case .auto: return AnyShapeStyle(.fill.tertiary)
+        case .light: return AnyShapeStyle(Color(hex: 0xF2F2F4))
+        case .dark: return AnyShapeStyle(Color(hex: 0x1C1C1E))
+        case .blue: return Self.gradient(0x4278E0, 0x386BD4)
+        case .weather:
+            if w?.day == false { return Self.gradient(0x1F2A48, 0x0D1222) }
+            if (w?.code ?? 0) >= 3 || w?.rainSoon == true { return Self.gradient(0x8D97A5, 0x5C6672) }
+            return Self.gradient(0x4A9BE8, 0x2B6CC4)
+        }
+    }
+
+    private static func gradient(_ top: UInt32, _ bottom: UInt32) -> AnyShapeStyle {
+        AnyShapeStyle(LinearGradient(colors: [Color(hex: top), Color(hex: bottom)], startPoint: .top, endPoint: .bottom))
+    }
+}
+
+enum WidgetTrains: String, AppEnum {
+    case both, toCity, toFairfield
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Trains"
+    static var caseDisplayRepresentations: [WidgetTrains: DisplayRepresentation] = [
+        .both: "Both ways (3 each)",
+        .toCity: "To the city only (6)",
+        .toFairfield: "To Fairfield only (6)",
+    ]
+}
+
+struct TrainWidgetSettings: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Next train"
+    static var description = IntentDescription("Choose the colours and what the widget shows.")
+
+    @Parameter(title: "Background", default: .auto) var look: WidgetLook
+    @Parameter(title: "Trains", default: .both) var trains: WidgetTrains
+    @Parameter(title: "Weather", default: true) var showWeather: Bool
+    @Parameter(title: "Sites status dot", default: true) var showSites: Bool
+
+    init() {}
+}
+
+private struct LookScheme: ViewModifier {
+    let scheme: ColorScheme?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let scheme { content.environment(\.colorScheme, scheme) } else { content }
+    }
+}
+
+private extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 }
