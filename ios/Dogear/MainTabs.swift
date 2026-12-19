@@ -217,16 +217,17 @@ struct MainTabs: View {
             guard !started else { return }
             started = true
             if actions.pending != nil { pickTabForAction(); return }
-            if session.openRoute != nil { open(session.openRoute); return }
+            // Home no longer opens on start (Adrian, 19 Dec): an old "Home" choice becomes Feeds.
+            if start == StartScreen.home.rawValue { start = StartScreen.feeds.rawValue }
             let shown = TabLayout.order(tabOrder, owner: isOwner)
             let pick: (AppTab) -> Void = { tabs.selected = shown.contains($0) ? $0 : (shown.first ?? .tasks) }
+            // A link (the widget opens Home) still gets the start tab behind it, then opens on top.
+            defer { if session.openRoute != nil { open(session.openRoute) } }
+            if session.openRoute != nil { pick(isOwner ? .feeds : .tasks); return }
             switch StartScreen(rawValue: start) ?? .standard {
-            case .home:
-                pick(.tasks)
-                if isOwner { tabs.openHome() }
+            case .home, .feeds: pick(isOwner ? .feeds : .tasks)
             case .today: pick(.tasks)
             case .inbox: showInbox()
-            case .feeds: pick(isOwner ? .feeds : .tasks)
             case .shop: pick(isOwner ? .shop : .tasks)
             case .pages, .last: pick(.browse)
             }

@@ -41,7 +41,7 @@ struct SettingsView: View {
                         ForEach(Appearance.allCases) { Text($0.label).tag($0.rawValue) }
                     }
                     Picker("Open to", selection: $start) {
-                        ForEach(StartScreen.allCases.filter { isOwner || ![.home, .feeds, .shop].contains($0) }) { Text($0.label).tag($0.rawValue) }
+                        ForEach(StartScreen.allCases.filter { $0 != .home && (isOwner || ![.feeds, .shop].contains($0)) }) { Text($0.label).tag($0.rawValue) }
                     }
                     NavigationLink("Tabs") { TabOrderView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }
                     NavigationLink("App icon badge") { BadgeSettingsView(owner: session.link?.token.hasPrefix("dg1_") ?? false) }

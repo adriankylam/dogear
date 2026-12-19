@@ -102,7 +102,7 @@ final class PageCacheTests: XCTestCase {
     }
 
     func testOpensOnTodayByDefault() {
-        XCTAssertEqual(StartScreen.standard, .today)
+        XCTAssertEqual(StartScreen.standard, .feeds)
         XCTAssertEqual(StartScreen.allCases.first, .today)
     }
 

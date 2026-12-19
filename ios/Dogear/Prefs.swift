@@ -47,10 +47,11 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 enum StartScreen: String, CaseIterable, Identifiable {
-    // Tasks come first: the app opens on the main task list unless changed in Settings.
-    // (The stored value stays "today" so earlier choices keep working.)
+    // The app opens on Feeds unless changed in Settings (Adrian, 19 Dec); members, who have no
+    // Feeds, land on their tasks. Home never opens on start: only the widget or the house button opens it.
+    // (.home stays so an old saved choice still decodes; it is treated as Feeds.)
     case today, home, inbox, feeds, shop, pages, last
-    static let standard = StartScreen.today
+    static let standard = StartScreen.feeds
     var id: String { rawValue }
     var label: String {
         switch self {
