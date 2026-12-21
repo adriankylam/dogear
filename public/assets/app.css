@@ -1160,3 +1160,7 @@ html[data-shell="ios"][data-home-inline="1"] .sh-wrap > .sh-add { margin-right: 
 /* iPhone app Alerts (Adrian 18 Dec): the search row ends before the Home button instead of running under it (look unchanged). */
 html[data-shell="ios"][data-home-inline="1"] .hw-only .hw-bar { margin-right: 56px; }
 .fd-empty .fd-done { margin: 0 0 1.4em; font-weight: 600; color: var(--mini-text); }
+/* iPhone app Feeds (Adrian 21 Dec: "Scroll bar still hidden at the top of the feed tab"): the
+   sticky header and day labels covered the right edge, where iOS draws the list's scroll bar,
+   so at the top the bar sat underneath them. They now stop 8px short of that edge. */
+html[data-shell="ios"] :is(.fd-phead, .fd-day) { margin-right: 8px; }
