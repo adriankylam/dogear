@@ -863,8 +863,20 @@ export function mountFeeds(el, rest = '') {
     if (starredOnly()) q.set('starred', '1');
     if (oldest()) q.set('oldest', '1');
     if (more && cur && cur.more) q.set('c', cur.more);
+    // Speed (Adrian, 21 Dec "optimise app"): the copy saved on this device shows at once while
+    // the fresh list loads, instead of a blank "Loading…" on every start.
+    let fetched = false;
+    if (!more && !cur) fcache.loadList(k).then((saved) => {
+      if (fetched || !alive || !saved || !saved.items.length || feedsState.lists.get(k)) return;
+      for (const it of saved.items) if (!feedsState.byId.has(it.id)) feedsState.byId.set(it.id, it);
+      const items = saved.items.map((it) => feedsState.byId.get(it.id)).filter((it) => !unreadOnly() || !it.read);
+      if (!items.length) return;
+      feedsState.lists.set(k, { items, more: null, cached: true });
+      if (key() === k) drawList();
+    }).catch(() => {});
     try {
       const r = await api('GET', `/api/v1/feeds/items?${q}`);
+      fetched = true;
       if (!alive) return;
       for (const it of r.items) feedsState.byId.set(it.id, feedsState.byId.get(it.id) ? Object.assign(feedsState.byId.get(it.id), it) : it);
       const got = r.items.map((it) => feedsState.byId.get(it.id));
