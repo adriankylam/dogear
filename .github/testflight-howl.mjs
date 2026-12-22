@@ -8,7 +8,7 @@
 //   HOWL_TOKEN       Howl app token (repo secret). Without it nothing is sent.
 //   HOWL_URL         default https://howl.adrianlam.com (the workflow uses howl.lamaservers.com:
 //                    Bot Fight Mode on adrianlam.com challenges GitHub's machines)
-//   UPLOAD           "success", "tests" (build/tests failed) or "failure" (upload failed)
+//   UPLOAD           "success", "tests" (build/tests failed), "cancelled" (GitHub stopped it) or "failure" (upload failed)
 //   APP_NAME, BUNDLE_ID, BUILD (the build number = run number), RUN_URL, CHANGES (one per line)
 //   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8   the App Store Connect key the upload uses
 //   WAIT_MINUTES     default 45
@@ -68,9 +68,10 @@ async function main() {
   if (env.UPLOAD !== 'success') {
     await howl({
       title: `${APP} build ${BUILD} didn't reach TestFlight`,
-      message: env.UPLOAD === 'tests'
-        ? 'The build or its tests failed, so nothing was sent to TestFlight. Open the run to see why.'
-        : 'The upload to TestFlight failed. Open the run to see why.',
+      message: {
+        tests: 'The build or its tests failed, so nothing was sent to TestFlight. Open the run to see why.',
+        cancelled: 'GitHub cancelled it, usually because no Mac was free within 15 minutes or it ran out of time. Open the run and choose "Re-run failed jobs".',
+      }[env.UPLOAD] || 'The upload to TestFlight failed. Open the run to see why.',
       url: env.RUN_URL, priority: 1,
     });
     return;
