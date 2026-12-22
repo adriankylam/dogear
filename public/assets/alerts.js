@@ -1,8 +1,8 @@
 // Howl's screens: Alerts (history), Send, Apps, Devices and Settings. One file used by two
-// pages, so it imports nothing:
+// pages, so it imports nothing. Master copy: mini-apps-shared kit/client/alerts.js (change it
+// there and sync; Howl and Dogear hold copies):
 //   - howl.adrianlam.com (public/assets/app.js), talking to /api/v1 behind Access
-//   - Dogear's Alerts tab (dogear public/assets/alerts.js is a COPY of this file; copy it
-//     again after changing it here), talking to Dogear's /api/v1/alerts proxy
+//   - Dogear's Alerts tab, talking to Dogear's /api/v1/alerts proxy
 //
 //   const close = mountAlerts(el, {
 //     request: (method, path, body) => Promise<json>,  // path like '/messages?before=9'
@@ -542,7 +542,7 @@ export function mountAlerts(el, opts) {
     return `
       <div class="hw-row">
         <label>Send as<select name="${px}app"><option value="">Email</option>${own.map((a) => `<option value="${esc(a.id)}"${o.app === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-        <label>Priority<select name="${px}priority">${PRIOS.map(([v, n]) => `<option value="${v}"${(o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Priority<select name="${px}priority">${PRIOS.filter(([v]) => v < 2).map(([v, n]) => `<option value="${v}"${Math.min(1, o.priority ?? 0) === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
       ${ov.people.length > 1 || ov.groups.length ? `<label>Send to<select name="${px}key"><option value="">${esc(nm(ov.people.find((p) => p.owner)))}</option>${ov.people.filter((p) => !p.owner).map((p) => `<option value="${esc(p.key)}"${o.key === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${ov.groups.map((g) => `<option value="${esc(g.key)}"${o.key === g.key ? ' selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}</select></label>` : ''}
       <div class="hw-row">
@@ -557,7 +557,7 @@ export function mountAlerts(el, opts) {
         ${ck('attach', 'Attach the first picture', o.attach !== false)}
         ${ck('url', 'Use the first link as the alert\'s link', o.url)}
       </fieldset>
-      <label><span>Only from these senders <span class="hw-muted">(one per line; @example.com for a whole domain; empty = ${alias ? 'same as your main address' : 'anyone'})</span></span><textarea name="${px}senders" rows="2">${esc((o.senders || []).join('\n'))}</textarea></label>`;
+      <label><span>Only from these senders <span class="hw-muted">(one per line; @example.com for a whole domain; * for anyone; empty = ${alias ? 'same as your main address' : 'only you'}. Senders must pass their mail server's SPF or DKIM check. Email can't send emergencies.)</span></span><textarea name="${px}senders" rows="2">${esc((o.senders || []).join('\n'))}</textarea></label>`;
   }
   function readEmailFields(f, px) {
     return {
@@ -572,7 +572,7 @@ export function mountAlerts(el, opts) {
   function aliasBlock(a, i) {
     const px = `a${i}_`;
     aliasSeq = Math.max(aliasSeq, i + 1);
-    const pr = PRIOS.find(([v]) => v === (a.priority ?? 0));
+    const pr = PRIOS.find(([v]) => v === Math.min(1, a.priority ?? 0));
     return `<details class="hw-alias" data-alias="${px}"${a.name ? '' : ' open'}>
       <summary><b>${esc(a.name || 'New alias')}</b>${a.name ? ` <span class="hw-muted">${esc(plusAddr(a.name))} · ${esc(pr ? pr[1].split(' (')[0] : 'Normal')}${a.on === false ? ' · off' : ''}</span>` : ''}</summary>
       <div class="hw-row">
@@ -630,6 +630,9 @@ export function mountAlerts(el, opts) {
           <div class="hw-row"><label>From<input type="time" name="wr_from" value="${esc(w.rain.from)}"></label><label>Until<input type="time" name="wr_to" value="${esc(w.rain.to)}"></label></div>
           <fieldset class="hw-days"><legend>On</legend>${DAYS.map((d, i) => `<label class="hw-check"><input type="checkbox" name="wr_day" value="${i}"${w.rain.days.includes(i) ? ' checked' : ''}> ${d}</label>`).join('')}</fieldset>
           <label>Chance of rain at least<select name="wr_chance">${[40, 50, 60, 70, 80, 90].map((n) => `<option value="${n}"${w.rain.chance === n ? ' selected' : ''}>${n}%</option>`).join('')}</select></label>
+          <hr class="hw-sep">
+          <label class="hw-check"><input type="checkbox" name="wt_on"${w.trips && w.trips.on ? ' checked' : ''}> Leave now for trip bookings <span class="hw-muted">(Satchel: 15 minutes before you need to leave home)</span></label>
+          <div class="hw-row"><label>From<input type="time" name="wt_from" value="${esc((w.trips && w.trips.from) || '05:00')}"></label><label>Until<input type="time" name="wt_to" value="${esc((w.trips && w.trips.to) || '23:00')}"></label></div>
         </section>
         <section class="hw-card">
           <h3>Alerts</h3>
@@ -870,6 +873,7 @@ export function mountAlerts(el, opts) {
           watch: {
             line: { on: f.get('wl_on') === 'on', from: f.get('wl_from'), to: f.get('wl_to'), from2: f.get('wl_from2') || '', to2: f.get('wl_to2') || '', days: f.getAll('wl_day').map(Number), planned: f.get('wl_planned') === 'on' },
             rain: { on: f.get('wr_on') === 'on', from: f.get('wr_from'), to: f.get('wr_to'), days: f.getAll('wr_day').map(Number), chance: Number(f.get('wr_chance')) },
+            trips: { on: f.get('wt_on') === 'on', from: f.get('wt_from'), to: f.get('wt_to'), days: [0, 1, 2, 3, 4, 5, 6] },
           },
           email: {
             on: f.get('email_on') === 'on', address: String(f.get('email_address') || '').trim() || null, ...readEmailFields(f, 'm_'),

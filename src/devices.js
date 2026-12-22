@@ -7,6 +7,8 @@ import { json, error } from './lib/http.js';
 
 export const MAX_DEVICES = 20;
 const TOKEN_RE = /^dg1_[A-Za-z0-9]{40}$/;
+// A phone nobody has used for this long has to be linked again (Collar has the same rule).
+export const IDLE_MS = 90 * 86400e3;
 const SEEN_EVERY = 3600e3; // last_used_at is written at most once an hour per device
 
 export async function hashToken(token) {
@@ -32,8 +34,12 @@ export async function deviceFromRequest(request, env, ctx, now = Date.now()) {
   const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') || '');
   if (!m || !TOKEN_RE.test(m[1])) return null;
   const hash = await hashToken(m[1]);
-  const row = await env.DB.prepare('SELECT id, name, last_used_at FROM devices WHERE hash = ?').bind(hash).first();
+  const row = await env.DB.prepare('SELECT id, name, created_at, last_used_at FROM devices WHERE hash = ?').bind(hash).first();
   if (!row) return null;
+  if (now - (row.last_used_at || row.created_at) > IDLE_MS) {
+    await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(row.id).run();
+    return null;
+  }
   if (!row.last_used_at || now - row.last_used_at > SEEN_EVERY) {
     const seen = env.DB.prepare('UPDATE devices SET last_used_at = ? WHERE id = ?').bind(now, row.id).run();
     if (ctx && ctx.waitUntil) ctx.waitUntil(seen); else await seen;

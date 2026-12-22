@@ -14,6 +14,17 @@ function app(env, token) {
   };
 }
 
+test('a phone nobody used for 90 days has to be linked again', async () => {
+  const env = freshEnv();
+  const { token, device } = (await client(env)('POST', '/api/v1/devices', { name: 'Old iPhone' })).data;
+  const used = (days) => env.DB.prepare('UPDATE devices SET last_used_at = ? WHERE id = ?').bind(Date.now() - days * 86400e3, device.id).run();
+  await used(80);
+  assert.equal((await app(env, token)('GET', '/api/app/v1/tree')).status, 200);
+  await used(91);
+  assert.equal((await app(env, token)('GET', '/api/app/v1/tree')).status, 401);
+  assert.equal((await client(env)('GET', '/api/v1/devices')).data.devices.length, 0);
+});
+
 test('link a device, use it, remove it', async () => {
   const env = freshEnv();
   const web = client(env);
