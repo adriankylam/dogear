@@ -1,11 +1,11 @@
 // Dogear's Home, Feeds and Shopping tabs: the owner's dashboard, Paws feeds and Satchel's
 // shopping lists, read over service bindings (nothing here goes over the internet except
-// the weather and feed pictures). Only the owner reaches these routes: they are not in
+// feed pictures). Only the owner reaches these routes: they are not in
 // worker.js MEMBER_PATHS, so invited people get 403 owner_only.
 //
 //   Home      KENNEL (kennel KennelHome) summary + "needs you", HOME KV (the homepage's
-//             daily briefing, read only), weather for Fairfield VIC from Open-Meteo,
-//             DEPARTURES (adrianlam-com HomeDepartures) PTV departures and disruptions.
+//             daily briefing, read only), DEPARTURES (adrianlam-com HomeDepartures) weather,
+//             PTV departures and disruptions.
 //   Feeds     PAWS (paws PawsReader: its Google Reader API, the same one Reeder uses, over a
 //             private service binding, so no password).
 //   Shopping  CHOW (chow ChowShop).
@@ -13,7 +13,6 @@ import { json, error } from './lib/http.js';
 import { safeFetch } from './lib/net.js';
 
 const TZ = 'Australia/Melbourne';
-const HOME_PLACE = { place: 'Fairfield', region: 'Victoria', lat: -37.779, lon: 145.017 };
 const NEED_PARTS = ['sites', 'security', 'domains', 'repos', 'usage', 'backups', 'ci', 'tests'];
 const PAWS = 'https://paws.adrianlam.com/api/greader';
 const R = 'user/-/state/com.google/';
@@ -27,38 +26,24 @@ async function timed(p, ms, label) {
   finally { clearTimeout(t); }
 }
 
-// ---------- Weather (Open-Meteo, BOM's ACCESS-G model with gaps filled from best match) ----------
-const WMO = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Cloudy', 45: 'Fog', 48: 'Fog', 51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Freezing drizzle', 61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Snow showers', 95: 'Thunderstorm', 96: 'Thunderstorm, hail', 99: 'Thunderstorm, hail' };
-export const weatherText = (code, isDay = 1) => (code === 0 || code === 1) && !isDay ? (code ? 'Mostly clear night' : 'Clear night') : WMO[code] || null;
-const fill = (a, b) => (Array.isArray(a) ? a.map((x, i) => fill(x, Array.isArray(b) ? b[i] : undefined))
-  : a && typeof a === 'object' ? Object.fromEntries(Object.entries(a).map(([k, v]) => [k, fill(v, b && typeof b === 'object' ? b[k] : undefined)]))
-    : a == null && b != null ? b : a);
-
+// ---------- Weather (adrianlam.com's HomeDepartures.weather(), the dashboard card's answer) ----------
+// The same numbers as the dashboard, in the shape the Home tab and the iPhone app read.
 export function shapeWeather(w) {
-  const c = w.current, d = w.daily, h = w.hourly || { time: [] };
-  const r = (v) => (v == null ? null : Math.round(v));
-  let i0 = h.time.findIndex((t) => t.slice(0, 13) >= String(c.time || '').slice(0, 13));
-  if (i0 < 0) i0 = 0;
   return {
-    place: HOME_PLACE.place,
-    now: { temp: r(c.temperature_2m), feels: r(c.apparent_temperature), code: c.weather_code ?? null, text: weatherText(c.weather_code, c.is_day), day: !!c.is_day, wind: r(c.wind_speed_10m) },
-    today: { max: r(d.temperature_2m_max[0]), min: r(d.temperature_2m_min[0]), rain: r((d.precipitation_probability_max || [])[0]) },
-    hours: h.time.slice(i0 + 1, i0 + 13).map((t, k) => { const i = i0 + 1 + k; return { at: t.slice(11, 16), temp: r(h.temperature_2m[i]), rain: r((h.precipitation_probability || [])[i]), code: (h.weather_code || [])[i] ?? null, day: !!((h.is_day || [])[i] ?? 1) }; }),
-    days: (d.time || []).slice(0, 6).map((date, i) => ({ date, max: r(d.temperature_2m_max[i]), min: r(d.temperature_2m_min[i]), rain: r((d.precipitation_probability_max || [])[i]), code: (d.weather_code || [])[i] ?? null, text: weatherText((d.weather_code || [])[i]) })),
-    source: 'Bureau of Meteorology ACCESS-G model via Open-Meteo.com (CC BY 4.0)',
+    place: w.place || 'Fairfield',
+    now: { temp: w.now.temp, feels: w.now.feels, code: w.now.code ?? null, text: w.now.text, day: w.now.is_day !== false, wind: w.now.wind_kmh ?? null },
+    today: { max: w.today.max, min: w.today.min, rain: w.today.rain_chance ?? null },
+    hours: (w.hourly || []).slice(0, 12).map((h) => ({ at: String(h.at || '').slice(11, 16), temp: h.temp, rain: h.rain_chance ?? null, code: h.code ?? null, day: h.is_day !== false })),
+    days: (w.days || []).slice(0, 6).map((d) => ({ date: d.date, max: d.max, min: d.min, rain: d.rain_chance ?? null, code: d.code ?? null, text: d.text })),
+    source: w.source,
   };
 }
 
-export async function weather(fetchFn = fetch) {
-  const url = (model) => `https://api.open-meteo.com/v1/forecast?latitude=${HOME_PLACE.lat}&longitude=${HOME_PLACE.lon}&timezone=${encodeURIComponent(TZ)}&forecast_days=6${model ? `&models=${model}` : ''}`
-    + '&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code,is_day'
-    + '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code';
-  const get = async (u) => { const res = await fetchFn(u, { cf: { cacheTtl: 600, cacheEverything: true } }); if (!res.ok) throw new Error(`weather ${res.status}`); const w = await res.json(); if (!w.current || !w.daily) throw new Error('bad weather'); return shapeWeather(w); };
-  const [bom, best] = await Promise.all([get(url('bom_access_global')).catch(() => null), get(url()).catch(() => null)]);
-  if (!bom && !best) throw new Error('No weather right now');
-  // The current reading comes from best match (station-blended); BOM's coarse model can lag
-  // badly (Adrian, 13 Dec: the header must show the temperature now).
-  return bom ? (best ? { ...fill(bom, best), now: best.now } : bom) : { ...best, source: 'Weather data by Open-Meteo.com (CC BY 4.0)' };
+export async function weather(env) {
+  if (!env.DEPARTURES || typeof env.DEPARTURES.weather !== 'function') throw new Error('Weather is not connected (DEPARTURES binding)');
+  const w = await timed(env.DEPARTURES.weather(), 9000, 'Weather');
+  if (!w || !w.now || !w.today) throw new Error('No weather right now');
+  return shapeWeather(w);
 }
 
 // ---------- Paws (Google Reader API) ----------
@@ -213,7 +198,7 @@ export const hubRoutes = {
     const [summary, brief, wx, briefCfg] = await Promise.all([
       env.KENNEL ? timed(env.KENNEL.summary({ fresh }), 9000, 'Kennel').catch((e) => ({ error: e.message })) : { error: 'Kennel is not connected (KENNEL binding)' },
       env.HOME ? env.HOME.get('home:briefing', 'json').catch(() => null) : null,
-      weather().catch((e) => ({ error: e.message })),
+      weather(env).catch((e) => ({ error: e.message })),
       env.HOME ? env.HOME.get('home:briefing:config', 'json').catch(() => null) : null,
     ]);
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
@@ -243,7 +228,7 @@ export const hubRoutes = {
   'GET /api/v1/hub/widget': async (req, env) => {
     const [board, wx, summary] = await Promise.all([
       env.DEPARTURES ? timed(env.DEPARTURES.board(), 9000, 'Departures').catch((e) => ({ error: e.message || 'Departures are not available right now' })) : { error: 'Departures are not connected yet' },
-      weather().catch(() => null),
+      weather(env).catch(() => null),
       env.KENNEL ? timed(env.KENNEL.summary({}), 6000, 'Kennel').catch(() => null) : null,
     ]);
     return json(widgetData(board, wx, Date.now(), summary && summary.uptime));
@@ -273,9 +258,9 @@ export const hubRoutes = {
   },
   // Rain chance per day for the next 6 days (the Home tab's weather), for the umbrella on outdoor
   // tasks in My tasks: { days: [{ date, rain, text }] }.
-  'GET /api/v1/hub/rain': async () => {
+  'GET /api/v1/hub/rain': async (req, env) => {
     try {
-      const w = await weather();
+      const w = await weather(env);
       return json({ days: (w.days || []).map((d) => ({ date: d.date, rain: d.rain, text: d.text })) }, { cache: 'private, max-age=1800' });
     } catch { return error(502, 'unavailable', 'Weather is not available right now'); }
   },

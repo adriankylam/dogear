@@ -124,7 +124,7 @@ export function fakeChow() {
   };
 }
 
-// adrianlam.com's HomeDepartures: departures, the Heads-up banner and conditions (QUIET=1: all clear).
+// adrianlam.com's HomeDepartures: departures, weather, the Heads-up banner and conditions (QUIET=1: all clear).
 export function fakeDepartures() {
   const at = (m) => new Date(Date.now() + m * 60e3).toISOString();
   return {
@@ -137,26 +137,28 @@ export function fakeDepartures() {
       { id: 'fire:x', kind: 'fire', major: true, title: 'Total Fire Ban today · Extreme fire danger', text: 'Central district', lines: [] },
     ] }; },
     async hideAlert(i) { return { ok: Boolean(i && i.id), hidden: 1 }; },
+    async weather() {
+      const t0 = new Date(); t0.setMinutes(0, 0, 0);
+      const text = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Cloudy', 61: 'Light rain', 63: 'Rain', 80: 'Light showers' };
+      const pad = (n) => String(n).padStart(2, '0');
+      const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      return {
+        place: 'Fairfield', now: { temp: 22, feels: 21, code: 2, text: text[2], is_day: true, wind_kmh: 14 }, today: { max: 25, min: 12, rain_chance: 10 },
+        hourly: Array.from({ length: 24 }, (_, k) => { const d = new Date(t0.getTime() + (k + 1) * H), code = [2, 3, 61, 1][k % 4]; return { at: `${day(d)}T${pad(d.getHours())}:00:00+11:00`, temp: Math.round(22 + Math.sin(k / 4) * 4), rain_chance: k % 7 === 0 ? 30 : 0, code, text: text[code], is_day: d.getHours() > 6 && d.getHours() < 20 }; }),
+        days: [[25, 12, 10, 2], [27, 14, 0, 0], [19, 11, 80, 63], [22, 10, 20, 3], [30, 16, 0, 1], [24, 13, 40, 80]].map(([max, min, rain_chance, code], k) => ({ date: day(new Date(t0.getTime() + k * 86400e3)), max, min, rain_chance, code, text: text[code] })),
+        source: 'Weather data by Open-Meteo.com (CC BY 4.0)',
+      };
+    },
     async local() { return { air: { site: 'Alphington', advice: 'Good', level: 0 }, uv: { index: 8.2, word: 'Very high' }, fire: { rating: process.env.QUIET ? 'Moderate' : 'Extreme', ban: !process.env.QUIET, district: 'Central' }, warnings: [] }; },
   };
 }
 
-// Weather and feed pictures without the internet.
+// Feed pictures and book covers without the internet.
 export function fakeOutside() {
   const real = globalThis.fetch;
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   globalThis.fetch = async (u, init) => {
     const url = String(u && u.url ? u.url : u);
-    if (url.startsWith('https://api.open-meteo.com/')) {
-      const t0 = new Date(); t0.setMinutes(0, 0, 0);
-      const pad = (n) => String(n).padStart(2, '0');
-      const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
-      const hours = Array.from({ length: 48 }, (_, k) => new Date(t0.getTime() + k * H));
-      const days = Array.from({ length: 6 }, (_, k) => iso(new Date(t0.getTime() + k * 86400e3)).slice(0, 10));
-      return new Response(JSON.stringify({ current: { time: iso(t0), temperature_2m: 22.4, apparent_temperature: 21, weather_code: 2, is_day: 1, wind_speed_10m: 14 },
-        hourly: { time: hours.map(iso), temperature_2m: hours.map((d, k) => 22 + Math.sin(k / 4) * 4), precipitation_probability: hours.map((d, k) => (k % 7 === 0 ? 30 : 0)), weather_code: hours.map((d, k) => [2, 3, 61, 1][k % 4]), is_day: hours.map((d) => (d.getHours() > 6 && d.getHours() < 20 ? 1 : 0)) },
-        daily: { time: days, temperature_2m_max: [25, 27, 19, 22, 30, 24], temperature_2m_min: [12, 14, 11, 10, 16, 13], precipitation_probability_max: [10, 0, 80, 20, 0, 40], weather_code: [2, 0, 63, 3, 1, 80] } }), { headers: { 'content-type': 'application/json' } });
-    }
     if (url.startsWith('https://images.example.com/') || url.startsWith('https://covers.openlibrary.org/')) return new Response(png, { headers: { 'content-type': 'image/png' } });
     if (url.startsWith('https://openlibrary.org/search.json')) return new Response(JSON.stringify({ docs: [
       { key: '/works/OL27448W', title: 'The Lord of the Rings', author_name: ['J.R.R. Tolkien'], first_publish_year: 1954, cover_i: 1, number_of_pages_median: 1216 },

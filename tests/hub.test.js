@@ -104,11 +104,7 @@ test('Shopping goes to Chow; Home gathers Kennel, briefing and weather', async (
   r = await api('GET', '/api/v1/shop/lists/nope');
   assert.equal(r.status, 404);
 
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response('down', { status: 503 });
-  try {
-    r = await api('GET', '/api/v1/hub/home');
-  } finally { globalThis.fetch = realFetch; }
+  r = await api('GET', '/api/v1/hub/home');
   assert.equal(r.status, 200);
   assert.equal(r.data.briefing.text, 'Quiet day.');
   assert.equal(r.data.summary.paws.unread, 3);
@@ -183,7 +179,9 @@ test('helpers: stream ids, item shape, weather shape', () => {
   assert.equal(it.id, '255');
   assert.equal(it.title, '(no title)');
   assert.equal(it.audio, 'https://ex.com/a.mp3');
-  const w = shapeWeather({ current: { time: '2026-12-13T15:00', temperature_2m: 21.4, weather_code: 3, is_day: 1 }, hourly: { time: ['2026-12-13T15:00', '2026-12-13T16:00'], temperature_2m: [21, 22], weather_code: [3, 61] }, daily: { time: ['2026-12-13'], temperature_2m_max: [24.6], temperature_2m_min: [12.2], weather_code: [61] } });
+  const w = shapeWeather({ place: 'Fairfield', now: { temp: 21, feels: 20, text: 'Cloudy', code: 3, is_day: true, wind_kmh: 9 }, today: { max: 25, min: 12, rain_chance: 40 }, hourly: [{ at: '2026-12-13T16:00:00+11:00', temp: 22, rain_chance: 30, code: 61, is_day: false }], days: [{ date: '2026-12-13', max: 25, min: 12, rain_chance: 40, code: 61, text: 'Light rain' }], source: 'x' });
+  assert.deepEqual(w.hours[0], { at: '16:00', temp: 22, rain: 30, code: 61, day: false });
+  assert.deepEqual(w.today, { max: 25, min: 12, rain: 40 });
   assert.equal(w.now.temp, 21);
   assert.equal(w.now.text, 'Cloudy');
   assert.equal(w.hours[0].temp, 22);

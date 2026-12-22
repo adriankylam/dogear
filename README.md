@@ -18,7 +18,7 @@ iPhone app (`ios/`).
 - **Rain on outdoor tasks**: a task labelled `@outdoor` (or `@outside`, `@garden`, `@yard`), or
   one whose title sounds like it ("mow the lawn", "clean gutters", "walk the dog"), shows ☔ and
   the chance of rain when its day is 50% or wetter (owner only; `/api/v1/hub/rain`, the Home tab's
-  BOM-model weather).
+  weather, from adrianlam.com).
 - **Bookshelf** (`#/books`, owner only, `src/books.js`): a private reading log. Find books on
   Open Library (free, no key) or type one in; Reading / Want to read / Read / Didn't finish,
   1–5 stars, page progress, dates, notes and highlights, a books-a-year goal, Goodreads CSV import

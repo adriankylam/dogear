@@ -45,11 +45,9 @@ test('cleanBook and Open Library search results', () => {
 });
 
 test('rain for the next days comes from the Home weather', async () => {
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({ current: { temperature_2m: 20, weather_code: 61, is_day: 1, time: '2026-12-18T10:00' }, daily: { time: ['2026-12-18', '2026-12-19'], temperature_2m_max: [24, 22], temperature_2m_min: [12, 11], precipitation_probability_max: [70, 10], weather_code: [61, 1] }, hourly: { time: [] } }));
-  try {
-    const r = await client(freshEnv())('GET', '/api/v1/hub/rain');
-    assert.equal(r.status, 200);
-    assert.deepEqual(r.data.days.map((d) => [d.date, d.rain]), [['2026-12-18', 70], ['2026-12-19', 10]]);
-  } finally { globalThis.fetch = realFetch; }
+  const DEPARTURES = { async weather() { return { place: 'Fairfield', now: { temp: 20, code: 61, is_day: true }, today: { max: 24, min: 12, rain_chance: 70 }, days: [{ date: '2026-12-18', rain_chance: 70, text: 'Light rain' }, { date: '2026-12-19', rain_chance: 10, text: 'Mostly clear' }] }; } };
+  const r = await client(freshEnv({ DEPARTURES }))('GET', '/api/v1/hub/rain');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.days.map((d) => [d.date, d.rain]), [['2026-12-18', 70], ['2026-12-19', 10]]);
+  assert.equal((await client(freshEnv())('GET', '/api/v1/hub/rain')).status, 502);
 });

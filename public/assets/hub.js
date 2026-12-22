@@ -177,10 +177,10 @@ export function mountHome(el, { tasksCard, alertsCard } = {}) {
         ${alertsCard ? '<section class="hb-card hb-alerts"><h2><a href="#/alerts">Alerts</a></h2><div class="hb-alerts-host"></div></section>' : ''}
         ${w.now ? `<section class="hb-card hb-weather"><h2>Weather <span class="muted small">${esc(w.place || '')}</span></h2>
           <p class="hb-wx-line"><span class="hb-wx-big">${WX(w.now.code, w.now.day)}</span><b>${w.now.temp}°</b> <span class="muted">${esc(w.now.text || '')}${w.now.feels != null ? `, feels ${w.now.feels}°` : ''}</span></p>
-          <p class="muted small">Today ${w.today.min}° to ${w.today.max}°${w.today.rain != null ? `, ${w.today.rain}% chance of rain` : ''}</p>
+          <p class="muted small">Today ${w.today.min != null ? `${w.today.min}° to ` : 'up to '}${w.today.max}°${w.today.rain != null ? `, ${w.today.rain}% chance of rain` : ''}</p>
           <div class="hb-hours">${(w.hours || []).map((x) => `<div><small>${esc(x.at)}</small><span>${WX(x.code, x.day)}</span><b>${x.temp}°</b>${x.rain ? `<small class="hb-rain">${x.rain}%</small>` : '<small>&nbsp;</small>'}</div>`).join('')}</div>
           <div class="hb-local-host">${localHtml(heads)}</div>
-          <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min}°</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
+          <ul class="hb-days">${(w.days || []).slice(1).map((x) => `<li><span>${dayName(x.date)}</span><span>${WX(x.code)}</span><span class="muted">${x.min != null ? `${x.min}°` : ''}</span><b>${x.max}°</b><small class="hb-rain">${x.rain ? `${x.rain}%` : ''}</small></li>`).join('')}</ul>
 </section>` : w.error ? `<section class="hb-card"><h2>Weather</h2><p class="muted small">${esc(w.error)}</p></section>` : ''}
         <section class="hb-card hb-deps"><h2>Departures</h2><div class="hb-deps-host">${departuresHtml(deps)}</div></section>
         ${tripsHtml(trips)}
