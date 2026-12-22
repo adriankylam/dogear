@@ -1,13 +1,14 @@
 // Howl alerts inside Dogear. Everything under /api/v1/alerts/ goes to Howl's API over the
 // HOWL service binding (howl's HowlApp entrypoint), so the web Alerts screen and the iPhone app
 // (which also signs up for push here: POST /api/app/v1/alerts/devices/ios) need no Howl sign-in
-// of their own. The owner gets everything. Anyone else signed in to Dogear is named to Howl by
+// of their own. The owner gets everything (x-howl-owner). Anyone else signed in to Dogear is named to Howl by
 // email (x-howl-person); Howl lets them see only their own alerts, devices and key, and only if
 // Adrian added them to Howl's People.
 export function howlHeaders(ctx) {
   const headers = { 'content-type': 'application/json' };
   const email = ctx && ctx.member ? String(ctx.member.email || (String(ctx.who || '').includes('@') ? ctx.who : '')).toLowerCase() : '';
   if (ctx && ctx.member) headers['x-howl-person'] = email || 'unknown@invalid';
+  else headers['x-howl-owner'] = '1';
   return headers;
 }
 import { error } from './lib/http.js';

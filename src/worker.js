@@ -13,29 +13,16 @@ import { ensureSchema } from './db.js';
 import { makeApi, publicApi } from './api.js';
 import { deviceFromRequest } from './devices.js';
 import { keyFromRequest } from './keys.js';
+import { isLocal, ownPage, limited, limitedByAddress } from './lib/web.js';
 import { recordTime } from './lib/timespent.js';
 
 const api = makeApi();
 // What an Access service token (Kennel, the dashboard) may read.
 const SERVICE_READS = /^\/api\/v1\/health\/?$/;
 
-function isLocal(url) {
-  return url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-}
-
-// Writes must come from this site's own page: same origin, a custom header, and JSON
-// (file uploads and the Vikunja import send the file's own type instead).
-function writeGuard(request, url) {
-  const origin = request.headers.get('origin');
-  const site = request.headers.get('sec-fetch-site');
-  if (origin && origin !== url.origin) return false;
-  if (!origin && site && site !== 'same-origin') return false;
-  if (request.headers.get('x-dogear') !== '1') return false;
-  if (url.pathname === '/api/v1/files' || url.pathname === '/api/v1/import/vikunja') return true;
-  const type = request.headers.get('content-type');
-  if (type && !/^application\/json\b/i.test(type)) return false;
-  return true;
-}
+// Writes must come from Dogear's own page. File uploads and the Vikunja import send the
+// file's own type instead of JSON.
+const writeGuard = (request, url) => ownPage(request, url, 'x-dogear', { anyType: url.pathname === '/api/v1/files' || url.pathname === '/api/v1/import/vikunja' });
 
 async function schemaOr500(env) {
   try { await ensureSchema(env.DB); return null; } catch (err) {
@@ -55,11 +42,8 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
     if (listEdit && (!writeGuard(request, url) || !/^application\/json\b/i.test(request.headers.get('content-type') || ''))) {
       return error(403, 'cross_site', 'Changes must come from the list page');
     }
-    if (env.PUBLIC_LIMIT) {
-      const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-      const { success } = await env.PUBLIC_LIMIT.limit({ key: `pub:${ip}` });
-      if (!success) return error(429, 'rate_limited', 'Too many requests. Try again in a minute.', { headers: { 'retry-after': '60' } });
-    }
+    const slow = await limitedByAddress(env.PUBLIC_LIMIT, request, 'Too many requests. Try again in a minute.');
+    if (slow) return slow;
     // Lists change while people shop: never cached.
     const cache = url.pathname.startsWith('/api/public/list/') ? null : globalThis.caches && globalThis.caches.default;
     const key = new Request(url.origin + url.pathname, { method: 'GET' });
@@ -111,10 +95,8 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
   if (who === 'service' && (write || !SERVICE_READS.test(url.pathname))) return error(403, 'read_only', 'This token can only read health');
   if (write && !writeGuard(request, url)) return error(403, 'cross_site', 'Writes must come from the Dogear page');
 
-  if (env.API_LIMIT) {
-    const { success } = await env.API_LIMIT.limit({ key: `api:${who}` });
-    if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
-  }
+  const slow = await limited(env.API_LIMIT, `api:${who}`);
+  if (slow) return slow;
   if (url.pathname === '/api/v1/time') return recordTime(request, env, 'dogear', who);
 
   const fail = await schemaOr500(env);
@@ -132,6 +114,8 @@ const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
 async function handleApp(request, env, ctx, url, apiImpl) {
   const m = APP_PATH.exec(url.pathname);
   if (!m || m[1].startsWith('/v1/devices') || m[1].startsWith('/v1/keys')) return error(404, 'not_found', 'Not found');
+  const busy = await limitedByAddress(env.API_LIMIT, request); // before the token lookups
+  if (busy) return busy;
   const fail = await schemaOr500(env);
   if (fail) return fail;
   let device = await deviceFromRequest(request, env, ctx);
@@ -147,10 +131,8 @@ async function handleApp(request, env, ctx, url, apiImpl) {
   }
   if (!device) return error(401, 'device_signin', 'This device is not linked (or was removed). Link it again from Settings on the web.');
   if (member && !MEMBER_PATHS.test(`/api${m[1]}`)) return error(403, 'owner_only', 'Only the owner of this Dogear can use that');
-  if (env.API_LIMIT) {
-    const { success } = await env.API_LIMIT.limit({ key: `app:${device.id}` });
-    if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
-  }
+  const slow = await limited(env.API_LIMIT, `app:${device.id}`);
+  if (slow) return slow;
   const write = !['GET', 'HEAD'].includes(request.method);
   const type = request.headers.get('content-type');
   if (write && m[1] !== '/v1/files' && type && !/^application\/json\b/i.test(type)) return error(415, 'bad_type', 'Send JSON');
@@ -165,14 +147,14 @@ const EXT_PATH = /^\/api\/ext\/v1\/((?:tasks|projects)(?:\/.*)?)$/;
 async function handleExt(request, env, ctx, url, apiImpl) {
   const m = EXT_PATH.exec(url.pathname);
   if (!m) return error(404, 'not_found', 'Not found. Try GET /api/ext/v1/tasks?view=today');
+  const busy = await limitedByAddress(env.API_LIMIT, request); // before the key lookup
+  if (busy) return busy;
   const fail = await schemaOr500(env);
   if (fail) return fail;
   const key = await keyFromRequest(request, env, ctx);
   if (!key) return error(401, 'key_signin', 'Send a Dogear API key as "Authorization: Bearer dgk_..." (make one in Settings)');
-  if (env.API_LIMIT) {
-    const { success } = await env.API_LIMIT.limit({ key: `ext:${key.id}` });
-    if (!success) return error(429, 'rate_limited', 'Too many requests. Slow down a little.', { headers: { 'retry-after': '60' } });
-  }
+  const slow = await limited(env.API_LIMIT, `ext:${key.id}`);
+  if (slow) return slow;
   const inner = new URL(url);
   inner.pathname = `/api/v1/quick/${m[1]}`;
   const res = await apiImpl(new Request(inner, request), env, { ...ctx, who: `key:${key.id}` });

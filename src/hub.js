@@ -10,6 +10,7 @@
 //             private service binding, so no password).
 //   Shopping  CHOW (chow ChowShop).
 import { json, error } from './lib/http.js';
+import { safeFetch } from './lib/net.js';
 import { buildRates, buildHolidays } from './askfeeds.js';
 
 const TZ = 'Australia/Melbourne';
@@ -469,17 +470,19 @@ export const hubRoutes = {
   },
   'GET /api/v1/feeds/img': async (req, env, ctx, p, url) => {
     const u = url.searchParams.get('u') || '';
-    if (!/^https?:\/\/[^\s/]+\/\S*$/i.test(u) || u.length > 2000) return error(400, 'bad_request', 'Bad picture address');
-    const host = new URL(u).hostname;
-    if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|\[|.*\.internal$|.*\.local$)/i.test(host)) return error(400, 'bad_request', 'Bad picture address');
-    let res;
-    try { res = await fetch(u, { headers: { accept: 'image/*' }, redirect: 'follow', cf: { cacheTtl: 86400, cacheEverything: true } }); }
-    catch { return error(502, 'unreachable', 'Picture could not be fetched'); }
-    const type = (res.headers.get('content-type') || '').split(';')[0].trim();
-    if (!res.ok || !/^image\/(png|jpe?g|gif|webp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon)$/i.test(type)) return error(404, 'not_found', 'Not a picture');
-    const len = +res.headers.get('content-length') || 0;
-    if (len > 8 * 1024 * 1024) return error(413, 'too_large', 'Picture too large');
-    return new Response(res.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
+    if (u.length > 2000) return error(400, 'bad_request', 'Bad picture address');
+    let pic;
+    try {
+      pic = await safeFetch(u, { raw: true, accept: 'image/*', limits: { maxBytes: 8 * 1024 * 1024 }, cf: { cacheTtl: 86400, cacheEverything: true } });
+    } catch (err) {
+      if (err.code === 'bad_url') return error(400, 'bad_request', 'Bad picture address');
+      if (err.code === 'too_large') return error(413, 'too_large', 'Picture too large');
+      if (err.code === 'http') return error(404, 'not_found', 'Not a picture');
+      return error(502, 'unreachable', 'Picture could not be fetched');
+    }
+    const type = pic.contentType.split(';')[0].trim();
+    if (!/^image\/(png|jpe?g|gif|webp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon)$/i.test(type)) return error(404, 'not_found', 'Not a picture');
+    return new Response(pic.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
   },
 
   // ----- Shopping (Chow) -----
